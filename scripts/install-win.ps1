@@ -120,7 +120,9 @@ Step '第 1 步 / 共 4 步：检查 Python'
 $py = Find-Python
 if ($py) {
     $ver = & $py -V 2>&1
-    Ok "已有可用的 $ver（$py），跳过安装"
+    Ok "本机已有可用的 $ver（$py），直接复用，不重复安装"
+    Say '    说明：这个路径是探测出来的，不是写死的。没有 Python 的电脑会自动装到'
+    Say '    C:\Users\<用户名>\AppData\Local\Programs\Python\Python311，并加入 PATH。'
 } else {
     Warn "没有找到可用的 Python，开始下载 Python $PyVersion（约 25MB，国内镜像）"
     $tmp = Join-Path $env:TEMP "python-$PyVersion-amd64.exe"
