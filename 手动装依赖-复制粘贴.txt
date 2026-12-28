@@ -1,0 +1,101 @@
+﻿视频解析工具箱 · 装不上依赖时的手动办法（复制粘贴到 cmd）
+==========================================================
+
+适用情况：双击「Windows-1-安装环境.bat」卡在第 3 步，或提示依赖库安装失败。
+这一份全程只用 cmd，不碰 PowerShell，所以不受执行策略、脚本被拦的影响。
+命令本身都是英文数字，中文只是说明，不用复制中文行。
+
+
+【准备】
+1. 压缩包要完整解压到一个普通文件夹，例如 D:\工具\video-picture-tool
+   不要在压缩包窗口里直接双击，那样文件在临时目录，关掉就没了。
+2. 如果刚装完 Python，一定要新开一个 cmd 窗口，旧窗口认不出新装的 Python。
+3. 打开 cmd：按 Win+R，输入 cmd，回车。
+
+
+【第 1 步】进入工具目录
+把下面第二行的路径换成你自己的解压路径，两行一起复制粘贴、回车：
+
+chcp 65001 >nul
+cd /d D:\工具\video-picture-tool
+
+说明：第一行让窗口正常显示中文；cd /d 会连盘符一起切换。回车后提示符应该变成这个目录。
+
+
+【第 2 步】让 cmd 认出 Python
+下面三行一起复制粘贴、回车：
+
+set "PY=python"
+py -3.11 -c "import sys" >nul 2>&1 && set "PY=py -3.11"
+%PY% -V
+
+正常会打印 Python 3.11.x。
+如果报错「不是内部或外部命令」，说明 Python 没装或没勾 PATH：
+先装 Python 3.11（安装界面第一屏勾上 Add python.exe to PATH），装完新开 cmd 再来。
+
+
+【第 3 步】装依赖库（核心，一行搞定，四个源自动轮换）
+整行复制粘贴、回车。这一行很长，务必复制完整：
+
+%PY% -m pip install -U fastapi uvicorn yt-dlp playwright Pillow -i https://pypi.tuna.tsinghua.edu.cn/simple --timeout 30 --retries 2 || %PY% -m pip install -U fastapi uvicorn yt-dlp playwright Pillow -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com --no-cache-dir --timeout 30 --retries 2 || %PY% -m pip install -U fastapi uvicorn yt-dlp playwright Pillow -i https://mirrors.cloud.tencent.com/pypi/simple --trusted-host mirrors.cloud.tencent.com --no-cache-dir --timeout 30 --retries 2 || %PY% -m pip install -U fastapi uvicorn yt-dlp playwright Pillow -i https://pypi.org/simple --timeout 60 --retries 3
+
+它的意思是：清华源装不上就换阿里云，再不行换腾讯云，最后走官方源。
+后面几个源带 --trusted-host，用来绕开公司网络替换证书导致的 SSL 报错。
+首次约 1-3 分钟。看到 Successfully installed ... 就是成功了。
+
+
+【第 4 步】确认装好了
+复制粘贴、回车：
+
+%PY% -c "import fastapi,uvicorn,yt_dlp,playwright,PIL;print('依赖齐全，可以用了')"
+
+打印「依赖齐全，可以用了」才算过。报错就把报错整段发回。
+
+
+【第 5 步】ffmpeg（B站高画质合并要用；系统里已有 ffmpeg 可跳过）
+先查一下有没有：
+
+where ffmpeg
+
+有路径就跳过这一步。没有就复制粘贴下面这一行（约 56MB，国内镜像）：
+
+%PY% -c "import urllib.request,gzip,pathlib;b=pathlib.Path('bin');b.mkdir(exist_ok=True);[(b/(n+'.exe')).write_bytes(gzip.decompress(urllib.request.urlopen('https://registry.npmmirror.com/-/binary/ffmpeg-static/b6.1.1/'+n+'-win32-x64.gz',timeout=180).read())) for n in ('ffmpeg','ffprobe')];print('ffmpeg 已放到 bin 目录')"
+
+
+【第 6 步】浏览器组件（扫码登录和主页解析要用）
+先看有没有 Edge，有就跳过这一步：
+
+dir "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
+
+提示「找不到文件」就是没有 Edge，复制粘贴下面两行（实测约 460MB，比较久）：
+
+set "PLAYWRIGHT_DOWNLOAD_HOST=https://registry.npmmirror.com/-/binary/playwright"
+%PY% -m playwright install chromium
+
+如果这一步失败，改成官方源再试一次：
+
+set "PLAYWRIGHT_DOWNLOAD_HOST="
+%PY% -m playwright install chromium
+
+
+【第 7 步】记录 Python 位置并启动
+两行一起复制粘贴、回车：
+
+%PY% -c "import sys;open('.env-python.txt','w',encoding='ascii').write(sys.executable)"
+%PY% app.py
+
+看到「地址：http://127.0.0.1:8765」就是成功了，浏览器会自动打开。
+以后每次用，双击「Windows-2-启动工具.bat」就行，不用再走上面这些。
+关闭工具：关掉这个 cmd 窗口。
+
+
+【还是失败怎么办】
+把窗口里最后 20 行截图发回，重点看这几类字样：
+  SSLError / CERTIFICATE_VERIFY_FAILED  → 公司网络替换了证书，第 3 步的 --trusted-host 那几条能绕开
+  Connection timed out / Failed to establish  → 网络不通，换手机热点再跑第 3 步
+  Could not find a version that satisfies  → 源里没有对应版本，直接跑最后那条官方源
+  Access is denied / 拒绝访问  → 换到有写入权限的目录，比如 D:\工具\，别放 C:\Program Files
+  'python' 不是内部或外部命令  → Python 没装好或没勾 PATH，重装并新开窗口
+
+也可以双击「Windows-4-手动装依赖.bat」，它把上面 7 步串起来自动跑，
+同样只用 cmd，并且会把真实报错打在窗口里。

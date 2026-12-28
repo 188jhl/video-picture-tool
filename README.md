@@ -76,6 +76,7 @@
 | `Windows-1-安装环境.bat` | Windows | 第一次用，或换电脑 |
 | `Windows-2-启动工具.bat` | Windows | 以后每次用         |
 | `Windows-3-自检.bat`     | Windows | 跑不起来时，生成一份报告发回给维护者 |
+| `Windows-4-手动装依赖.bat` | Windows | 安装脚本卡在装依赖那步时，用它兜底（只用 cmd，不用 PowerShell） |
 | `Mac-1-安装环境.command` | macOS   | 第一次用，或换电脑 |
 | `Mac-2-启动工具.command` | macOS   | 以后每次用         |
 
@@ -83,7 +84,7 @@
 
 1. **Python 3.11.9**：走华为云国内镜像（约 25MB），只装给当前用户、不需要管理员，默认装到 `C:\Users\<用户名>\AppData\Local\Programs\Python\Python311` 并加入 PATH。检测时会把 py 启动器、PATH、注册表登记的位置都找一遍，已经装过就直接复用——脚本里显示的路径是探测出来的，不是写死的。
 2. **ffmpeg**：走 npmmirror 国内镜像（Win 约 28MB×2，Mac 约 20MB×2），解压到工具目录的 `bin/`，**不改系统 PATH**。程序启动时优先用这份。系统里已有 ffmpeg 也会直接用。
-3. **依赖库**：清华 pip 镜像。Mac 装在工具目录内的 `.venv` 里，不动系统 Python。
+3. **依赖库**：`fastapi / uvicorn / yt-dlp / playwright / Pillow`（Pillow 供图片去水印使用）。按清华 → 阿里云 → 腾讯云 → 官方的顺序换源重试，后三个源带 `--trusted-host`，绕开公司网络替换证书导致的 SSL 报错；安装过程不再静默，失败能看到真实原因。Mac 装在工具目录内的 `.venv` 里，不动系统 Python。
 4. **浏览器组件**：本机有 Edge 就直接用（Program Files、按用户安装的 LOCALAPPDATA、注册表登记位置都会找）；没有才下载 Chromium，**实测约 460MB**（Chrome for Testing 317MB + headless shell 139MB + 组件），优先走 npmmirror 国内镜像，失败自动退回官方源。Mac 一般没有 Edge，会走这条。
 
 启动后地址是 `http://127.0.0.1:8765`，端口被占用时自动顺延。关闭命令行/终端窗口即停止。
@@ -246,7 +247,9 @@ video-picture-tool/
 
 **下载中断**：下载记录里点「重试」，已下载的部分会继续。
 
-**别人电脑上跑不起来**：让对方双击 `Windows-3-自检.bat`，它会在工具目录生成 `自检报告.txt`（用的哪个 Python、四个依赖版本、ffmpeg 在哪、有没有 Edge/Chromium、端口占用、试启动一次的真实输出、最近日志）。把这份 txt 发回来即可定位，不用来回猜。
+**依赖装不上（清华源报错、SSL、超时）**：双击 `Windows-4-手动装依赖.bat`，它全程只用 cmd，不经过 PowerShell，会自己找 Python、四个源轮换装依赖、下 ffmpeg、写好解释器记录。也可以照 `手动装依赖-复制粘贴.txt` 里的七步，把命令逐段粘进 cmd 窗口，适合脚本被安全策略拦住的情况。
+
+**别人电脑上跑不起来**：让对方双击 `Windows-3-自检.bat`，它会在工具目录生成 `自检报告.txt`（用的哪个 Python、五个依赖版本、ffmpeg 在哪、有没有 Edge/Chromium、端口占用、试启动一次的真实输出、最近日志）。把这份 txt 发回来即可定位，不用来回猜。
 
 **排查问题看哪里**：`logs/app.log`，解析、下载、失败原因都有记录。
 

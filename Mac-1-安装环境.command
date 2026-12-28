@@ -74,14 +74,29 @@ if [ ! -x "$PY" ]; then
 else
   ok "已有 .venv，跳过"
 fi
-if "$PY" -c 'import fastapi,uvicorn,yt_dlp,playwright' 2>/dev/null; then
+if "$PY" -c 'import fastapi,uvicorn,yt_dlp,playwright,PIL' 2>/dev/null; then
   ok "依赖库已齐全，跳过"
 else
-  say "    正在安装，首次约 1-3 分钟（清华镜像）"
-  "$PY" -m pip install --disable-pip-version-check -q --upgrade pip -i "$PIP_INDEX"
-  "$PY" -m pip install --disable-pip-version-check -q -r "$ROOT/requirements.txt" -i "$PIP_INDEX" \
-    || die "依赖库安装失败，请检查网络后重新运行。"
-  "$PY" -c 'import fastapi,uvicorn,yt_dlp,playwright' 2>/dev/null \
+  say "    正在安装，首次约 1-3 分钟（一个源不行就换下一个）"
+  DONE=0
+  for SRC in "https://pypi.tuna.tsinghua.edu.cn/simple|" \
+             "https://mirrors.aliyun.com/pypi/simple/|mirrors.aliyun.com" \
+             "https://mirrors.cloud.tencent.com/pypi/simple|mirrors.cloud.tencent.com" \
+             "https://pypi.org/simple|pypi.org"; do
+    URL="${SRC%%|*}"; HOST="${SRC##*|}"
+    say "    试这个源：$URL"
+    if [ -n "$HOST" ]; then
+      "$PY" -m pip install --disable-pip-version-check --timeout 30 --retries 2 \
+        --trusted-host "$HOST" --no-cache-dir -r "$ROOT/requirements.txt" -i "$URL" && DONE=1
+    else
+      "$PY" -m pip install --disable-pip-version-check --timeout 30 --retries 2 \
+        -r "$ROOT/requirements.txt" -i "$URL" && DONE=1
+    fi
+    [ "$DONE" = "1" ] && break
+    warn "这个源没成功，换下一个"
+  done
+  [ "$DONE" = "1" ] || die "四个源都没装上。把终端最后 20 行截图反馈，或换个网络（比如手机热点）再跑一次。"
+  "$PY" -c 'import fastapi,uvicorn,yt_dlp,playwright,PIL' 2>/dev/null \
     || die "依赖库装完仍不可用，请把本窗口内容截图反馈。"
   ok "依赖库安装完成"
 fi

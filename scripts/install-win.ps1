@@ -168,17 +168,35 @@ if ((Test-Path -LiteralPath $ff) -and (Test-Path -LiteralPath $fp)) {
 }
 
 # ---------- 3. 依赖库 ----------
-Step '第 3 步 / 共 4 步：安装依赖库（清华镜像）'
-$need = & $py -c "import fastapi,uvicorn,yt_dlp,playwright" 2>$null
+Step '第 3 步 / 共 4 步：安装依赖库（国内镜像，一个不行换下一个）'
+$need = & $py -c "import fastapi,uvicorn,yt_dlp,playwright,PIL" 2>$null
 if ($LASTEXITCODE -eq 0) {
     Ok '依赖库已齐全，跳过'
 } else {
     Say '    正在安装，首次约 1-3 分钟'
-    & $py -m pip install --disable-pip-version-check -q -r (Join-Path $Root 'requirements.txt') -i $PipIndex
-    if ($LASTEXITCODE -ne 0) { Die '依赖库安装失败。请检查网络后重新运行本脚本。' }
-    & $py -c "import fastapi,uvicorn,yt_dlp,playwright" 2>$null
+    $req = Join-Path $Root 'requirements.txt'
+    # 单一镜像经常因为网络或证书问题装不上，这里按顺序换源重试。
+    # 后面几个源带 --trusted-host，用来绕开公司网络替换证书导致的 SSL 报错。
+    $sources = @(
+        @{ Name = '清华';   Url = 'https://pypi.tuna.tsinghua.edu.cn/simple';      Host = '' },
+        @{ Name = '阿里云'; Url = 'https://mirrors.aliyun.com/pypi/simple/';       Host = 'mirrors.aliyun.com' },
+        @{ Name = '腾讯云'; Url = 'https://mirrors.cloud.tencent.com/pypi/simple'; Host = 'mirrors.cloud.tencent.com' },
+        @{ Name = '官方';   Url = 'https://pypi.org/simple';                       Host = 'pypi.org' }
+    )
+    $done = $false
+    foreach ($s in $sources) {
+        Say ("    试 {0} 源：{1}" -f $s.Name, $s.Url)
+        $extra = @()
+        if ($s.Host) { $extra = @('--trusted-host', $s.Host, '--no-cache-dir') }
+        & $py -m pip install --disable-pip-version-check --timeout 30 --retries 2 -r $req -i $s.Url @extra
+        if ($LASTEXITCODE -eq 0) { $done = $true; Ok ("依赖库安装完成（{0} 源）" -f $s.Name); break }
+        Warn ("{0} 源没成功，换下一个" -f $s.Name)
+    }
+    if (-not $done) {
+        Die '四个源都没装上。把本窗口最后 20 行截图反馈；也可以双击「Windows-4-手动装依赖.bat」，它不用 PowerShell，会把真实报错打出来。'
+    }
+    & $py -c "import fastapi,uvicorn,yt_dlp,playwright,PIL" 2>$null
     if ($LASTEXITCODE -ne 0) { Die '依赖库装完仍不可用，请把本窗口的内容截图反馈。' }
-    Ok '依赖库安装完成'
 }
 
 # ---------- 4. 浏览器组件 ----------

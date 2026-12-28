@@ -58,7 +58,7 @@ if (-not $py) {
         if ($LASTEXITCODE -eq 0) { Put '  tkinter：正常（选文件夹要用）' } else { Bad 'tkinter 缺失，选下载目录会失败' }
     }
     Head '2. 依赖库'
-    foreach ($m in @('fastapi', 'uvicorn', 'yt_dlp', 'playwright')) {
+    foreach ($m in @('fastapi', 'uvicorn', 'yt_dlp', 'playwright', 'PIL')) {
         $v = & $py -c "import $m,importlib.metadata as md;print(md.version('$m'))" 2>$null
         if ($LASTEXITCODE -eq 0 -and $v) { Put ("  {0}：{1}" -f $m, $v.Trim()) }
         else { Bad ("{0} 没装好，请重跑「Windows-1-安装环境.bat」" -f $m) }
