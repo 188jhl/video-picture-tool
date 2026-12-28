@@ -113,11 +113,19 @@ fi
 
 # ---------- 4. 浏览器组件 ----------
 step "第 4 步 / 共 4 步：检查浏览器（扫码登录和主页解析要用）"
-if [ -d "/Applications/Microsoft Edge.app" ]; then
+if [ -d "/Applications/Microsoft Edge.app" ] || [ -d "$HOME/Applications/Microsoft Edge.app" ]; then
   ok "本机已有 Edge，直接用，不额外下载"
 else
-  warn "本机没有 Edge，改为下载浏览器组件（约 150MB，请耐心等）"
-  "$PY" -m playwright install chromium || die "浏览器组件下载失败。可以装一个 Edge，或检查网络后重跑。"
+  warn "本机没有 Edge，改为下载浏览器组件（实测约 400-460MB，网络慢时会久一些）"
+  if curl -sSI -m 10 "https://registry.npmmirror.com/-/binary/playwright/builds/" 2>/dev/null | head -1 | grep -q "200"; then
+    export PLAYWRIGHT_DOWNLOAD_HOST="https://registry.npmmirror.com/-/binary/playwright"
+    ok "浏览器组件走国内镜像下载"
+  fi
+  if ! "$PY" -m playwright install chromium; then
+    warn "这一步没成功，改用官方源再试一次"
+    unset PLAYWRIGHT_DOWNLOAD_HOST
+    "$PY" -m playwright install chromium || die "浏览器组件两次都没下下来。装一个 Edge 浏览器，或换个网络后重跑这个脚本。"
+  fi
   ok "浏览器组件已就绪"
 fi
 

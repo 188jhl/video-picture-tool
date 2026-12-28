@@ -183,16 +183,44 @@ if ($LASTEXITCODE -eq 0) {
 
 # ---------- 4. 浏览器组件 ----------
 Step '第 4 步 / 共 4 步：检查浏览器（扫码登录和主页解析要用）'
+# Edge 有的机器是按用户装的，或装在别的盘，只看 Program Files 会漏判
 $edge = @(
     "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
-    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+    "$env:LOCALAPPDATA\Microsoft\Edge\Application\msedge.exe"
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+if (-not $edge) {
+    foreach ($hive in @('HKLM:', 'HKCU:')) {
+        $key = "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
+        try {
+            $v = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).'(default)'
+            if ($v -and (Test-Path -LiteralPath $v)) { $edge = $v; break }
+        } catch {}
+    }
+}
 if ($edge) {
-    Ok '本机已有 Edge，直接用，不额外下载'
+    Ok "本机已有 Edge，直接用，不额外下载（$edge）"
 } else {
-    Warn '本机没有 Edge，改为下载浏览器组件（约 150MB，请耐心等）'
+    Warn '本机没有 Edge，改为下载浏览器组件（实测约 460MB，请耐心等，国内镜像优先）'
+    # 官方源在国内有时很慢。镜像可用就先用镜像，失败再自动退回官方源。
+    $host0 = $env:PLAYWRIGHT_DOWNLOAD_HOST
+    $mirror = 'https://registry.npmmirror.com/-/binary/playwright'
+    try {
+        $r = Invoke-WebRequest -Uri "$mirror/builds/" -UseBasicParsing -TimeoutSec 25
+        if ($r.StatusCode -eq 200) { $env:PLAYWRIGHT_DOWNLOAD_HOST = $mirror; Say '    走国内镜像下载' }
+    } catch { Say '    国内镜像连不上，走官方源，可能会慢一些' }
     & $py -m playwright install chromium
-    if ($LASTEXITCODE -ne 0) { Die '浏览器组件下载失败。可以装一个 Edge 浏览器，或检查网络后重跑。' }
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and $env:PLAYWRIGHT_DOWNLOAD_HOST) {
+        Warn '镜像下载没成功，改用官方源再试一次'
+        $env:PLAYWRIGHT_DOWNLOAD_HOST = $host0
+        & $py -m playwright install chromium
+        $code = $LASTEXITCODE
+    }
+    $env:PLAYWRIGHT_DOWNLOAD_HOST = $host0
+    if ($code -ne 0) {
+        Die '浏览器组件下载失败。最省事的办法是装一个 Edge 浏览器（Windows 一般自带），装完重跑本脚本；也可以检查网络后再试。'
+    }
     Ok '浏览器组件已就绪'
 }
 
