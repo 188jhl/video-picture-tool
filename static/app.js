@@ -89,6 +89,19 @@ function hideNotice() {
   el.notice.hidden = true;
 }
 
+// 服务偶尔会回一句纯文本（网关报错、服务没起来等），
+// 直接按 JSON 解析会抛「Unexpected token」，看不懂也查不到。
+// 这里统一读一次，读不成 JSON 就换成人话。
+async function readJson(res) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const brief = (text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    throw new Error(`服务没有正常返回（${res.status}）${brief ? '：' + brief : ''}。稍后重试，或看 logs/app.log。`);
+  }
+}
+
 // ---------- 解析 ----------
 
 async function handleParse() {
@@ -112,7 +125,7 @@ async function handleParse() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     });
-    const data = await res.json();
+    const data = await readJson(res);
     if (!res.ok) throw new Error(data.detail || '没有识别到链接。');
 
     const items = data.items || [];
@@ -141,7 +154,7 @@ async function parseSingle(url) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
   });
-  const data = await res.json();
+  const data = await readJson(res);
   if (!res.ok) throw new Error(data.detail || '解析没有成功，请稍后重试。');
 
   currentMeta = { ...data, url: data.url || url };
@@ -199,7 +212,7 @@ async function handleDownload() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ meta: currentMeta, quality: el.quality.value }),
     });
-    const data = await res.json();
+    const data = await readJson(res);
 
     if (!res.ok) {
       throw new Error(data.detail || '加入下载队列失败。');
@@ -342,7 +355,7 @@ async function resolveBatchItem(it) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: it.url }),
     });
-    const data = await res.json();
+    const data = await readJson(res);
     if (!res.ok) throw new Error(data.detail || '解析失败');
     it.status = 'ok';
     it.meta_data = data;
@@ -405,7 +418,7 @@ async function submitBatch(list, btn) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ meta: it.meta_data, quality: it.sel.value }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.detail || '提交失败');
       ok += 1;
     } catch (err) {
@@ -426,7 +439,7 @@ const pfSelected = new Set();
 
 async function reqJson(url, opts) {
   const res = await fetch(url, opts);
-  const data = await res.json();
+  const data = await readJson(res);
   if (!res.ok) throw new Error(data.detail || '请求失败');
   return data;
 }
@@ -1115,7 +1128,7 @@ async function imSave() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data_url: dataUrl, filename: `${base}_去水印.png` }),
     });
-    const data = await res.json();
+    const data = await readJson(res);
     if (!res.ok) throw new Error(data.detail || '保存失败');
     toast('已保存到下载目录', 'ok');
     imUpdateInfo(`已保存：${data.path}`);
@@ -1282,7 +1295,7 @@ async function biPickFolder() {
   bi.pick.textContent = '请选择…';
   try {
     const res = await fetch('/api/image/pick-folder', { method: 'POST' });
-    const data = await res.json();
+    const data = await readJson(res);
     if (data.unsupported) { toast('当前环境打不开文件夹选择框', 'err'); return; }
     if (!data.path) return;
     await biScan(data.path);
@@ -1299,7 +1312,7 @@ async function biScan(folder) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ folder }),
   });
-  const data = await res.json();
+  const data = await readJson(res);
   if (!res.ok) { toast(data.detail || '读文件夹失败', 'err'); return; }
   if (!data.items.length) { toast('这个文件夹里没有图片（支持 jpg / png / webp / bmp）', 'err'); return; }
   biFolder = data.folder;
@@ -1394,7 +1407,7 @@ async function biRun() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ data_url: dataUrl, filename: `${base}_去水印.png`, subfolder: sub }),
       });
-      const saved = await res.json();
+      const saved = await readJson(res);
       if (!res.ok) throw new Error(saved.detail || '保存失败');
       biOutDir = saved.path.replace(/[\\/][^\\/]+$/, '');
       it.result = dataUrl;
@@ -1535,7 +1548,7 @@ async function loadWx(refresh = false) {
   el.wxRefresh.textContent = refresh ? '读取中…' : original;
   try {
     const res = await fetch(`/api/wechat/played?refresh=${refresh ? 1 : 0}`);
-    const data = await res.json();
+    const data = await readJson(res);
     if (!res.ok) throw new Error(data.detail || '读取失败');
     renderWx(data.items || []);
     if (refresh) {
@@ -1565,7 +1578,7 @@ async function downloadWx(ident, quality, btn) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ident, quality }),
     });
-    const data = await res.json();
+    const data = await readJson(res);
     if (!res.ok) throw new Error(data.detail || '加入下载队列失败');
     startPolling();
     return true;
@@ -1666,7 +1679,7 @@ function actionBtn(text, handler, danger = false) {
 async function loadTasks() {
   try {
     const res = await fetch('/api/tasks');
-    const data = await res.json();
+    const data = await readJson(res);
     renderTasks(data.tasks || []);
 
     const active = (data.tasks || []).some(
@@ -1816,7 +1829,7 @@ let accountTimer = null;
 async function loadAccounts() {
   try {
     const res = await fetch('/api/accounts');
-    const data = await res.json();
+    const data = await readJson(res);
     const list = data.accounts || [];
     renderAccounts(list);
 
@@ -1845,7 +1858,7 @@ async function startAccount(key) {
   try {
     const res = await fetch(`/api/accounts/${key}/login`, { method: 'POST' });
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
+      const data = await readJson(res).catch(() => ({}));
       throw new Error(data.detail || '启动登录失败');
     }
     toast('登录窗口已打开，请在窗口里扫码', 'ok');
@@ -1921,7 +1934,7 @@ async function pickFolder() {
 
   try {
     const res = await fetch('/api/pick-folder', { method: 'POST' });
-    const data = await res.json();
+    const data = await readJson(res);
 
     if (data.unsupported) {
       toast('当前环境无法打开文件夹选择框', 'err');
@@ -2120,7 +2133,7 @@ el.openFolder.addEventListener('click', async () => {
 el.clearHistory.addEventListener('click', async () => {
   try {
     const res = await fetch('/api/tasks/clear', { method: 'POST' });
-    const data = await res.json();
+    const data = await readJson(res);
     toast(`已清理 ${data.removed || 0} 条记录`, 'ok');
     loadTasks();
   } catch (err) {
@@ -2139,7 +2152,7 @@ document.getElementById('reset-all').addEventListener('click', async () => {
   try {
     const res = await fetch('/api/reset', { method: 'POST' });
     if (!res.ok) throw new Error('恢复失败');
-    const data = await res.json();
+    const data = await readJson(res);
     const logs = data.removed_logs ? `，清掉 ${data.removed_logs} 个日志文件` : '';
     toast(`已恢复默认状态${logs}，可以打包发给别人了`, 'ok');
     loadAccounts();

@@ -27,7 +27,8 @@ _SCHEME_RE = re.compile(r"https?://" + _URL_CHARS)
 _BARE_RE = re.compile(
     r"(?<![\w.@/-])(?:[a-z0-9-]+\.)*"
     r"(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv|xiaohongshu\.com|xhslink\.com"
-    r"|kuaishou\.com|gifshow\.com|chenzhongtech\.com|weibo\.com|weibo\.cn|t\.cn)"
+    r"|kuaishou\.com|gifshow\.com|chenzhongtech\.com|weibo\.com|weibo\.cn|t\.cn"
+    r"|weixin\.qq\.com|channels\.weixin\.qq\.com)"
     r"/" + _URL_CHARS,
     re.IGNORECASE,
 )

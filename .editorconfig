@@ -28,7 +28,7 @@ charset = utf-8-bom
 [*.command]
 end_of_line = lf
 
-# 给 Windows 同事看的说明文件：记事本友好
+# 给 Windows 他人看的说明文件：记事本友好
 [使用说明.txt]
 end_of_line = crlf
 charset = utf-8-bom

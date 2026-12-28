@@ -14,14 +14,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from core import accounts, config, downloader, env, links, profile, storage, wechat
 from core.downloader import ParseError
 from core.tasks import TaskRunner
+from core.textsafe import safe_obj
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -156,6 +157,21 @@ def index() -> FileResponse:
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+@app.exception_handler(Exception)
+def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+    """没预料到的错误也要返回 JSON。
+
+    默认会返回纯文本 Internal Server Error，界面按 JSON 解析就报
+    「Unexpected token 'I'」，真正的原因反而看不到。这里统一成中文提示，
+    堆栈写进日志，方便回头查。
+    """
+    log.exception("接口异常｜%s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "服务处理这条请求时出错，详细信息已写入 logs/app.log，可以把它发给维护者。"},
+    )
+
+
 # ---------- 配置 ----------
 
 @app.get("/api/config")
@@ -257,7 +273,7 @@ def download(body: DownloadIn) -> dict[str, Any]:
     url = downloader.extract_url(body.meta.get("url") or "")
     if not url:
         raise HTTPException(400, "没有在粘贴的内容里找到链接。")
-    meta = dict(body.meta)
+    meta = safe_obj(dict(body.meta))
     meta["url"] = url  # 记录里存干净的链接，方便重试和查看
     log.info(
         "加入下载｜平台=%s｜清晰度=%s｜标题=%s",
@@ -308,7 +324,7 @@ def favorites_list() -> dict[str, Any]:
 
 @app.post("/api/favorites")
 def favorites_add(body: FavoriteIn) -> dict[str, Any]:
-    storage.add_favorite(body.model_dump())
+    storage.add_favorite(safe_obj(body.model_dump()))
     log.info("收藏博主｜平台=%s｜名称=%s", body.platform, body.name)
     return {"ok": True}
 

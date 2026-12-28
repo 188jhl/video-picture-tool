@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .errors import ParseError
+from .textsafe import safe_obj, safe_text
 from .wx_isaac import ENCRYPTED_SIZE, decrypt_data
 
 WINDOWS_ONLY = (
@@ -127,7 +128,7 @@ def played(refresh: bool = False) -> list[wx_memory.WxVideo]:
 
 
 def list_played(refresh: bool = False) -> list[dict[str, Any]]:
-    return [v.to_dict() for v in played(refresh=refresh)]
+    return safe_obj([v.to_dict() for v in played(refresh=refresh)])
 
 
 def find_by_ident(ident: str, refresh: bool = False) -> wx_memory.WxVideo:
@@ -292,7 +293,7 @@ def download_video(
     if with_author and video.author:
         parts.append(video.author)
     parts.append(video.title or "未命名")
-    name = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", "_".join(parts))
+    name = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", safe_text("_".join(parts)))
     name = re.sub(r"\s+", " ", name).strip(" ._")[:90] or "未命名"
     target = Path(out_dir) / f"{name}.mp4"
     tmp = Path(str(target) + ".part")

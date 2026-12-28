@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from .direct import fetch_to_file
 from .errors import ParseError
+from .textsafe import safe_text
 
 MOBILE_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
@@ -37,7 +38,7 @@ _TEMPLATE_RE = re.compile(r"template=(\d+)x(\d+)")
 
 
 def safe_name(text: str, limit: int = 80) -> str:
-    cleaned = _ILLEGAL.sub("_", (text or "").strip())
+    cleaned = _ILLEGAL.sub("_", safe_text(text or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ._")
     return cleaned[:limit] or "未命名"
 
@@ -53,6 +54,17 @@ def _clean_title(text: str) -> str:
     plain = _strip_html(text)
     if not plain:
         return "未命名"
+    # 新闻号习惯把话题裹在【】里，先拆掉这层壳
+    plain = re.sub(r"^【\s*(#[^】]{1,60}#)\s*】\s*", r"\1 ", plain).strip()
+    # 开头是话题时：后面那句太短（比如「近日，广州」）就用话题当标题，
+    # 否则用正文第一句，避免标题只剩一个地名
+    lead = re.match(r"^#([^#]{1,60})#\s*(.*)$", plain, re.S)
+    if lead:
+        topic, rest = lead.group(1).strip(), lead.group(2).strip()
+        first_rest = rest.split("。")[0].strip()
+        if len(first_rest) < 12:
+            return (topic or first_rest or plain)[:80]
+        plain = rest
     # 微博的话题标签是成对的 #话题#，只按成对形式去掉，避免误删正文
     plain = re.sub(r"^(?:#[^#]{1,30}#\s*)+", "", plain).strip()
     first = plain.split("。")[0].strip()
@@ -61,18 +73,60 @@ def _clean_title(text: str) -> str:
     return (first or plain)[:80]
 
 
+_visitor_cookie = ""
+
+
 def _open(url: str, *, referer: str = "https://m.weibo.cn/", timeout: int = 30):
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": MOBILE_UA,
-            "Referer": referer,
-            "Accept-Language": "zh-CN,zh;q=0.9",
-            "X-Requested-With": "XMLHttpRequest",
-            "MWeibo-Pwa": "1",
-        },
-    )
+    headers = {
+        "User-Agent": MOBILE_UA,
+        "Referer": referer,
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "X-Requested-With": "XMLHttpRequest",
+        "MWeibo-Pwa": "1",
+    }
+    if _visitor_cookie:
+        headers["Cookie"] = _visitor_cookie
+    req = urllib.request.Request(url, headers=headers)
     return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _get_visitor_cookie() -> str:
+    """微博有时把接口请求当成陌生访客，回一个登录跳转页而不是数据。
+
+    这里按它自己的访客流程领一张临时通行证，不需要用户登录微博账号，
+    领到后本次运行内复用。
+    """
+    global _visitor_cookie
+    if _visitor_cookie:
+        return _visitor_cookie
+    pc_ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+    try:
+        body = urllib.request.urlopen(
+            urllib.request.Request(
+                "https://passport.weibo.com/visitor/genvisitor",
+                data=urllib.parse.urlencode({"cb": "gen_callback", "fp": "{}"}).encode(),
+                headers={"User-Agent": pc_ua,
+                         "Content-Type": "application/x-www-form-urlencoded"},
+            ),
+            timeout=25,
+        ).read().decode("utf-8", "ignore")
+        info = json.loads(re.search(r"gen_callback\((.*)\);?$", body.strip(), re.S).group(1))["data"]
+        query = urllib.parse.urlencode({
+            "a": "incarnate", "t": info["tid"], "w": 3 if info.get("new_tid") else 2,
+            "c": "095", "gc": "", "cb": "cross_domain", "from": "weibo", "_rand": "0.5",
+        })
+        again = urllib.request.urlopen(
+            urllib.request.Request("https://passport.weibo.com/visitor/visitor?" + query,
+                                   headers={"User-Agent": pc_ua}),
+            timeout=25,
+        ).read().decode("utf-8", "ignore")
+        got = json.loads(re.search(r"cross_domain\((.*)\);?$", again.strip(), re.S).group(1))["data"]
+        if got.get("sub"):
+            _visitor_cookie = f"SUB={got['sub']}; SUBP={got.get('subp', '')}"
+    except Exception:  # noqa: BLE001  领不到就按原样重试，不影响主流程
+        return ""
+    return _visitor_cookie
 
 
 def expand_short(url: str) -> str:
@@ -127,20 +181,33 @@ def _qualities(urls: dict[str, str]) -> tuple[list[dict[str, str]], dict[str, st
 
 
 def _probe_status(sid: str, url: str) -> dict[str, Any]:
+    referer = f"https://m.weibo.cn/status/{sid}"
     try:
-        with _open(DETAIL_API.format(sid=sid), referer=f"https://m.weibo.cn/status/{sid}") as resp:
+        with _open(DETAIL_API.format(sid=sid), referer=referer) as resp:
             body = resp.read().decode("utf-8", "ignore")
     except urllib.error.HTTPError as exc:
         raise ParseError(f"微博接口拒绝了请求（{exc.code}），请稍后重试。") from exc
     except Exception as exc:
         raise ParseError(f"微博接口没有响应：{exc}") from exc
 
+    # 回的是访客跳转页而不是数据：领一张临时通行证再要一次
+    if body.lstrip().startswith("<"):
+        if _get_visitor_cookie():
+            try:
+                with _open(DETAIL_API.format(sid=sid), referer=referer) as resp:
+                    body = resp.read().decode("utf-8", "ignore")
+            except Exception:  # noqa: BLE001
+                pass
+
     try:
         data = json.loads(body)
     except ValueError as exc:
-        raise ParseError("微博没有返回内容信息，可能已删除或需要登录。") from exc
+        raise ParseError("微博没有返回内容信息，可能是这条内容需要登录才能看。") from exc
     if data.get("ok") != 1:
-        raise ParseError("微博没有返回这条内容，可能已删除或设为私密。")
+        # 微博自己会说明原因（比如博主设置了可见范围），照实转述更好排查
+        reason = (data.get("msg") or "").strip()
+        raise ParseError(f"微博没有返回这条内容：{reason}" if reason
+                         else "微博没有返回这条内容，可能已删除或设为私密。")
 
     mb = data.get("data") or {}
     page = mb.get("page_info") or {}

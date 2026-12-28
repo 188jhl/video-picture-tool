@@ -13,6 +13,7 @@ import yt_dlp
 from . import config, douyin, kuaishou, wechat, weibo
 from .errors import ParseError
 from .links import detect_platform, extract_url
+from .textsafe import safe_obj, safe_text
 
 # 「微信视频号」列表里的条目没有分享链接，用这个内部地址代表一条本机视频
 LOCAL_PREFIX = "wxlocal://"
@@ -43,7 +44,8 @@ def cookiefile_for(url: str) -> str | None:
 
 
 def safe_name(text: str, limit: int = 80) -> str:
-    cleaned = _ILLEGAL.sub("_", (text or "").strip())
+    # 标题里可能带着从页面截断留下的半个表情，先丢掉，否则建文件会失败
+    cleaned = _ILLEGAL.sub("_", safe_text(text or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ._")
     return cleaned[:limit] or "未命名"
 
@@ -85,6 +87,18 @@ def probe(
     if not url:
         raise ParseError("没有在粘贴的内容里找到链接，请确认已复制完整的分享信息。")
     platform = detect_platform(url)
+    # 各平台的标题、昵称都可能带着被截断的半个表情，统一在出口清一次，
+    # 否则返回 JSON 时会编码失败，界面只看到一句 Internal Server Error
+    return safe_obj(_probe_dispatch(url, platform, browser=browser, cookiefile=cookiefile))
+
+
+def _probe_dispatch(
+    url: str,
+    platform: tuple[str, str] | None,
+    *,
+    browser: str | None = None,
+    cookiefile: str | None = None,
+) -> dict[str, Any]:
     # 抖音单独处理：分享页里就带着视频地址，不需要签名也不需要登录
     douyin_error: ParseError | None = None
     if platform and platform[0] == "douyin":
@@ -158,7 +172,7 @@ def probe_generic(
     max_height = max((f["height"] for f in formats), default=0)
     duration = info.get("duration") or 0
 
-    return {
+    return safe_obj({
         "url": url,
         "platform": key,
         "platform_label": label,
@@ -171,7 +185,7 @@ def probe_generic(
             q for q in QUALITY_PRESETS
             if q["id"] == "best" or max_height >= int(q["id"])
         ],
-    }
+    })
 
 
 def _probe_once(url: str, opts: dict[str, Any]) -> dict[str, Any] | None:
@@ -180,9 +194,18 @@ def _probe_once(url: str, opts: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _format_selector(quality: str) -> str:
+    """挑清晰度。
+
+    很多平台把画面和声音分成两条流，只写 best 会挑不到东西；
+    选的档位低于平台最低档时（比如只有 640 起，却选了 480），
+    也不能直接失败，退回最接近的一档。
+    """
     if quality == "best":
         return "bestvideo*+bestaudio/best"
-    return f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]"
+    return (
+        f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]"
+        "/worstvideo*+bestaudio/best"
+    )
 
 
 def download(
@@ -271,7 +294,7 @@ def download_generic(
     prefix = f"{label}_" if platform else ""
     if with_author and author:
         prefix += f"{safe_name(author, 30)}_"
-    before = {p.name for p in Path(out_dir).iterdir() if p.is_file()}
+    before = {p.name: p.stat().st_mtime for p in Path(out_dir).iterdir() if p.is_file()}
 
     opts = _base_opts(cookiefile, browser)
     opts.update({
@@ -281,6 +304,8 @@ def download_generic(
         "progress_hooks": [_make_hook(on_progress)],
         "writethumbnail": False,
         "noprogress": True,
+        # 同名文件默认会被跳过，重下时就拿不到成品；这里明确覆盖
+        "overwrites": True,
     })
 
     try:
@@ -297,6 +322,7 @@ def download_generic(
                     "merge_output_format": "mp4",
                     "progress_hooks": [_make_hook(on_progress)],
                     "noprogress": True,
+                    "overwrites": True,
                 })
                 _download_once(url, retry_opts)
             except yt_dlp.utils.DownloadError as exc2:
@@ -330,15 +356,22 @@ def _make_hook(callback: Callable[[float, str], None] | None):
     return hook
 
 
-def _find_new_file(out_dir: str, before: set[str]) -> str:
-    """对比下载前后的文件名，找出本次新生成的成品文件。"""
-    now = {p.name for p in Path(out_dir).iterdir() if p.is_file()}
-    created = [Path(out_dir) / name for name in now - before]
-    # 分片、临时文件不算成品
-    created = [p for p in created if not p.name.endswith((".part", ".ytdl", ".temp"))]
-    if not created:
+def _find_new_file(out_dir: str, before: dict[str, float]) -> str:
+    """找出本次的成品文件。
+
+    只比文件名不够：同一条视频再下一次，文件名没变，
+    以前会误报「没有找到输出文件」。所以名字新增或修改时间变新都算。
+    """
+    root = Path(out_dir)
+    fresh = [
+        p for p in root.iterdir()
+        if p.is_file()
+        and not p.name.endswith((".part", ".ytdl", ".temp"))
+        and (p.name not in before or p.stat().st_mtime > before[p.name] + 0.5)
+    ]
+    if not fresh:
         raise ParseError("下载完成但没有找到输出文件，请检查下载目录是否可写。")
-    return str(max(created, key=lambda p: p.stat().st_mtime))
+    return str(max(fresh, key=lambda p: p.stat().st_mtime))
 
 
 def _fmt_speed(speed: float) -> str:
@@ -364,8 +397,15 @@ def _translate_error(raw: str) -> str:
         return "没有读到浏览器的登录信息。请先在浏览器打开对应平台；如果仍然失败，关闭浏览器后重试，或按说明导出 cookies.txt。"
     if "fresh cookies" in low:
         return "抖音需要浏览器里的最新访问凭证（不一定要登录）。请按说明导出 cookies.txt 放到工具目录，这是目前最稳的办法。"
+    if "no video formats found" in low:
+        if "xiaohongshu" in low:
+            return ("小红书这条笔记没取到视频。可能是图文笔记；如果是视频，"
+                    "请从 App 的分享里复制完整链接（要带 xsec_token），或先在「账号登录」里扫码。")
+        return "这条内容里没有可下载的视频，可能是图文、图集或已下架。"
     if "login" in low or "cookie" in low:
         return "这个视频需要登录后才能解析。请先在浏览器登录对应平台，确认能正常播放；如果仍然失败，按说明导出 cookies.txt。"
+    if "requested format is not available" in low:
+        return "这个清晰度平台没有提供。换成「最高画质」或别的档位再试一次。"
     if "private" in low or "removed" in low or "not available" in low or "deleted" in low:
         return "作品不存在、已删除或被设为私密，无法取回。"
     if "unsupported url" in low or "is not a valid url" in low:

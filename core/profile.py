@@ -26,6 +26,7 @@ from typing import Any
 
 from . import accounts, env
 from .errors import ParseError
+from .textsafe import safe_obj
 
 log = logging.getLogger("video_tool.profile")
 
@@ -49,12 +50,12 @@ _DY_LIST = """
     const plays = note.match(/^(?:置顶\\s*)?([\\d.]+\\s*[万亿]?)\\s/);
     out.push({
       id: m[1],
-      title: (a.getAttribute('aria-label') || a.getAttribute('title')
-              || (img && img.alt) || a.innerText || '').trim().slice(0, 160),
+      title: Array.from((a.getAttribute('aria-label') || a.getAttribute('title')
+              || (img && img.alt) || a.innerText || '').trim()).slice(0, 160).join(''),
       cover: img ? (img.src || img.getAttribute('data-src') || '') : '',
       plays: plays ? plays[1] : '',
       pinned: note.startsWith('置顶'),
-      note: note.slice(0, 60)
+      note: Array.from(note).slice(0, 60).join('')
     });
   });
   return out;
@@ -75,7 +76,7 @@ _DY_AUTHOR = """
   return {
     name,
     avatar: cand ? (cand.src || '') : '',
-    text: box ? box.innerText.replace(/\\s+/g, ' ').trim().slice(0, 300) : '',
+    text: box ? Array.from(box.innerText.replace(/\\s+/g, ' ').trim()).slice(0, 300).join('') : '',
     total: total
   };
 }
@@ -109,7 +110,7 @@ _BILI_LIST = """
     const sub = card.querySelector('.bili-video-card__subtitle');
     out.push({
       id: m[0],
-      title: ((tit && (tit.getAttribute('title') || tit.innerText)) || (img && img.alt) || '').trim().slice(0, 160),
+      title: Array.from(((tit && (tit.getAttribute('title') || tit.innerText)) || (img && img.alt) || '').trim()).slice(0, 160).join(''),
       cover: img ? (img.getAttribute('src') || '') : '',
       plays: stats[0] || '',
       duration_text: stats[2] || '',
@@ -145,7 +146,7 @@ _BILI_AUTHOR = """
   return {
     name: nm ? nm.innerText.trim() : '',
     avatar: avatar,
-    text: stat ? stat.innerText.replace(/\\s+/g, ' ').trim().slice(0, 300) : '',
+    text: stat ? Array.from(stat.innerText.replace(/\\s+/g, ' ').trim()).slice(0, 300).join('') : '',
     total: total
   };
 }
@@ -182,7 +183,7 @@ _XHS_LIST = """
     const like = c.querySelector('.like-wrapper .count');
     out.push({
       id: id,
-      title: tit ? tit.innerText.replace(/\\s+/g, ' ').trim().slice(0, 160) : '',
+      title: tit ? Array.from(tit.innerText.replace(/\\s+/g, ' ').trim()).slice(0, 160).join('') : '',
       cover: img ? (img.getAttribute('src') || '') : '',
       likes: like ? like.innerText.trim() : '',
       is_video: !!c.querySelector('.play-icon'),
@@ -205,7 +206,7 @@ _XHS_AUTHOR = """
   return {
     name: nm ? nm.innerText.trim() : '',
     avatar: im ? (im.getAttribute('src') || '') : '',
-    text: inter ? inter.innerText.replace(/\\s+/g, ' ').trim().slice(0, 300) : '',
+    text: inter ? Array.from(inter.innerText.replace(/\\s+/g, ' ').trim()).slice(0, 300).join('') : '',
     total: ''
   };
 }
@@ -224,7 +225,7 @@ _KS_AUTHOR = """
   return {
     name: nm ? nm.innerText.trim() : '',
     avatar: '',
-    text: stat ? stat.innerText.replace(/\\s+/g, ' ').trim().slice(0, 300) : '',
+    text: stat ? Array.from(stat.innerText.replace(/\\s+/g, ' ').trim()).slice(0, 300).join('') : '',
     total: ''
   };
 }
@@ -269,12 +270,14 @@ SITES: dict[str, dict[str, Any]] = {
         "url_re": re.compile(r"douyin\.com/user/([A-Za-z0-9_\-]+)"),
         "canonical": "https://www.douyin.com/user/{uid}",
         "video_url": "https://www.douyin.com/video/{id}",
-        "needs_login": True,
+        # 实测未登录也能读到作品列表，登录只是更稳，不做硬门槛
+        "needs_login": False,
         "mode": "scroll",
         "scroll_selector": '[data-e2e="scroll-list"]',
         "list_js": _DY_LIST,
         "author_js": _DY_AUTHOR,
         "strip_author_prefix": True,
+        "wait_for": 'a[href*="/video/"]',
         "settle": 6500,
         "step_wait": 2000,
         "max_steps": 40,
@@ -284,12 +287,14 @@ SITES: dict[str, dict[str, Any]] = {
         "url_re": re.compile(r"space\.bilibili\.com/(\d+)"),
         "canonical": "https://space.bilibili.com/{uid}/upload/video",
         "video_url": "https://www.bilibili.com/video/{id}",
-        "needs_login": True,
+        # 投稿列表未登录也显示，之前一律要求扫码是多余的门槛
+        "needs_login": False,
         "mode": "pager",
         "next_js": _BILI_NEXT,
         "list_js": _BILI_LIST,
         "author_js": _BILI_AUTHOR,
         "strip_author_prefix": False,
+        "wait_for": ".bili-video-card",
         "settle": 7000,
         "step_wait": 2600,
         "max_steps": 15,
@@ -436,6 +441,27 @@ def _collect(page, site: dict[str, Any], want: int, api: dict[str, Any] | None =
     return items
 
 
+def _wait_list(page, site: dict[str, Any]) -> None:
+    """等列表真的出现再读。
+
+    固定等几秒有时不够：卡片在首屏以下，要滚一下才挂载，
+    未登录访问时渲染更慢。读早了就会得到 0 条，看起来像「这个账号没有作品」。
+    """
+    selector = site.get("wait_for")
+    if not selector:
+        return
+    for attempt in range(2):
+        try:
+            page.wait_for_selector(selector, timeout=20000 if attempt == 0 else 12000)
+            return
+        except Exception:  # noqa: BLE001  没出现就滚一下再等一轮
+            try:
+                page.mouse.wheel(0, 900)
+                page.evaluate("() => window.scrollTo(0, 400)")
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def fetch(url: str, want: int = 24) -> dict[str, Any]:
     """打开主页并翻页到至少 want 条作品，返回账号信息和作品列表。"""
     hit = detect(url)
@@ -506,7 +532,15 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
 
             page.goto(target, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(site["settle"])
+            _wait_list(page, site)
             items = _collect(page, site, want, api)
+            # 页面偶尔渲染慢或被风控挡一下，空手而归时重载一次再读
+            if not items and api is None:
+                log.info("主页解析｜%s第一次没读到列表，重载一次再试", site["label"])
+                page.reload(wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(site["settle"])
+                _wait_list(page, site)
+                items = _collect(page, site, want, api)
             # 短时间连着解析同一个平台会被限流，歇一会儿重来一次通常就好
             if api is not None and not items and api["error"]:
                 log.info("主页解析｜%s接口暂时不给数据：%s，等 25 秒重试一次", site["label"], api["error"])
@@ -534,7 +568,8 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
             )
         raise ParseError(
             f"没有读到{site['label']}主页的作品。可能是登录已过期、账号没有公开作品，"
-            "或者页面改版了。可以重新扫码后再试。"
+            "或者页面改版了。"
+            + ("" if accounts.is_logged_in(key) else "先在「账号登录」里扫码，再点一次通常就好。")
         )
 
     name = (author.get("name") or "").strip()
@@ -579,7 +614,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
         maybe_more = not api["done"] and (len(items) >= want or bool(api["error"]))
     else:
         maybe_more = len(items) >= want and (not total_hint or len(items) < total_hint)
-    return {
+    return safe_obj({
         "platform": key,
         "platform_label": site["label"],
         "uid": uid,
@@ -595,4 +630,4 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
         "skipped": skipped,
         "skipped_label": site.get("only_label", ""),
         "maybe_more": maybe_more,
-    }
+    })
