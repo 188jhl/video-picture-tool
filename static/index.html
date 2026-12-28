@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>视频解析工具箱</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <h1>视频解析工具箱</h1>
+    </div>
+    <p class="topbar-sub">抖音 · 哔哩哔哩 · 小红书 · 微信视频号 · 微博 · 快手</p>
+  </header>
+
+  <main class="wrap">
+    <section class="card" id="parse-card">
+      <div class="card-head">
+        <h2>短视频原画解析</h2>
+        <p class="card-desc">粘贴分享链接，取回无水印原片，按最高画质保存。一次粘贴多条会自动逐条识别、排队下载。</p>
+      </div>
+
+      <div class="paste-box">
+        <textarea id="url-input" rows="3" spellcheck="false"
+                  placeholder="请粘贴分享链接或分享口令～支持一次粘贴多条，不同平台混着也行"></textarea>
+      </div>
+
+      <div class="actions">
+        <button class="btn ghost" id="btn-clear" type="button">清空</button>
+        <button class="btn ghost" id="btn-paste" type="button">粘贴</button>
+        <button class="btn primary" id="btn-parse" type="button">开始解析</button>
+      </div>
+
+      <div id="result" class="result" hidden>
+        <div class="result-main">
+          <img id="result-cover" class="cover" alt="" hidden>
+          <div class="result-text">
+            <p class="result-title" id="result-title"></p>
+            <p class="result-meta" id="result-meta"></p>
+            <div class="quality-row">
+              <label for="quality">清晰度</label>
+              <select id="quality"></select>
+            </div>
+          </div>
+        </div>
+        <div class="result-actions">
+          <button class="btn primary wide" id="btn-download" type="button">下载原片</button>
+        </div>
+      </div>
+
+      <div id="batch" class="batch" hidden>
+        <div class="batch-head">
+          <p class="batch-summary" id="batch-summary"></p>
+          <div class="head-actions">
+            <button class="btn tiny ghost" id="batch-toggle" type="button">全不选</button>
+            <button class="btn tiny primary" id="batch-download" type="button" disabled>下载选中</button>
+          </div>
+        </div>
+        <ul class="wx-list batch-list" id="batch-list"></ul>
+      </div>
+
+      <p class="notice" id="notice" hidden></p>
+    </section>
+
+    <section class="card" id="profile-card">
+      <div class="card-head">
+        <h2>主页解析</h2>
+        <p class="card-desc">粘贴账号主页链接，列出这个账号发过的作品，勾选后一次下载。目前支持抖音、哔哩哔哩、小红书和快手，需要先在下方「账号登录」里扫码。小红书只列视频笔记，图文会自动跳过。</p>
+      </div>
+
+      <div class="profile-bar">
+        <input type="text" id="profile-url" spellcheck="false"
+               placeholder="粘贴主页链接：抖音 douyin.com/user/… ／ B站 space.bilibili.com/数字/upload/video ／ 小红书 xiaohongshu.com/user/profile/… ／ 快手 kuaishou.com/profile/…">
+        <button class="btn primary" id="btn-profile" type="button">读取作品</button>
+      </div>
+
+      <div class="fav-row" id="fav-row" hidden>
+        <span class="fav-label">收藏的博主</span>
+        <div class="fav-chips" id="fav-chips"></div>
+      </div>
+
+      <div id="profile-result" hidden>
+        <div class="profile-head">
+          <img id="pf-avatar" class="pf-avatar" alt="" hidden>
+          <div class="pf-who">
+            <p class="pf-name" id="pf-name"></p>
+            <p class="pf-brief" id="pf-brief"></p>
+          </div>
+          <div class="head-actions">
+            <button class="btn tiny ghost" id="pf-fav" type="button">收藏博主</button>
+            <button class="btn tiny ghost" id="pf-toggle" type="button">全不选</button>
+            <button class="btn tiny ghost" id="pf-more" type="button">加载更多</button>
+          </div>
+        </div>
+        <div class="profile-actions">
+          <p class="batch-summary" id="pf-summary"></p>
+          <div class="head-actions">
+            <label class="pf-quality-label" for="pf-quality">清晰度</label>
+            <select id="pf-quality" class="wx-quality">
+              <option value="best">最高画质</option>
+              <option value="1080">1080P</option>
+              <option value="720">720P</option>
+              <option value="480">480P</option>
+            </select>
+            <button class="btn tiny primary" id="pf-download" type="button" disabled>下载选中</button>
+          </div>
+        </div>
+        <ul class="wx-list pf-list" id="pf-list"></ul>
+      </div>
+    </section>
+
+    <section class="card" id="wechat-card">
+      <div class="card-head with-action">
+        <div>
+          <h2>微信视频号</h2>
+          <p class="card-desc">先在电脑版微信里播放要保存的视频，再点「刷新列表」。工具从本机读取地址，下载后自动还原成可播放的原片。</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn tiny ghost" id="wx-refresh" type="button">刷新列表</button>
+          <button class="btn tiny primary" id="wx-download-all" type="button" disabled>下载选中</button>
+        </div>
+      </div>
+      <ul id="wx-list" class="wx-list"></ul>
+      <p class="empty" id="wx-empty">还没有读取。在电脑版微信里播放视频后，点右上角「刷新列表」。</p>
+    </section>
+
+    <section class="card" id="image-card">
+      <div class="card-head with-action">
+        <div>
+          <h2>图片去水印</h2>
+          <p class="card-desc">选一张图片，在水印上涂几笔或框一下，工具在本机算完给你看效果。全程不上传，也不用装模型。沿着水印笔画涂比整块框住更保画面，涂多了可以擦掉或撤销。</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn tiny ghost" id="im-pick" type="button">选择图片</button>
+          <input type="file" id="im-file" accept="image/*" hidden>
+        </div>
+      </div>
+
+      <p class="empty" id="im-empty">还没有选图片。点右上角「选择图片」，也可以直接把图片拖到这里。</p>
+
+      <div id="im-work" hidden>
+        <div class="im-bar">
+          <div class="im-tools">
+            <button class="btn tiny ghost im-tool active" id="im-brush" type="button">涂抹</button>
+            <button class="btn tiny ghost im-tool" id="im-rect" type="button">框选</button>
+            <button class="btn tiny ghost im-tool" id="im-erase" type="button">擦掉蒙版</button>
+            <label class="im-size-label" for="im-size">笔刷</label>
+            <input type="range" id="im-size" min="4" max="80" value="22">
+            <button class="btn tiny ghost" id="im-undo" type="button">撤销</button>
+            <button class="btn tiny ghost" id="im-clear" type="button">清空蒙版</button>
+          </div>
+          <div class="im-tools">
+            <label class="im-size-label" for="im-mode">处理方式</label>
+            <select id="im-mode" class="wx-quality">
+              <option value="auto">自动判断（推荐）</option>
+              <option value="translucent">半透明文字水印</option>
+              <option value="smart">实心水印 / 杂物</option>
+              <option value="smooth">纯色或渐变背景</option>
+            </select>
+            <button class="btn tiny ghost" id="im-tiled" type="button">全图平铺水印</button>
+            <select id="im-tiled-pol" class="wx-quality" title="平铺水印本身的颜色">
+              <option value="light">白色水印</option>
+              <option value="dark">深色水印</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="im-stage" id="im-stage">
+          <div class="im-frame" id="im-frame">
+            <canvas id="im-canvas"></canvas>
+            <canvas id="im-mask" class="im-mask"></canvas>
+          </div>
+        </div>
+
+        <div class="im-actions">
+          <p class="batch-summary" id="im-info"></p>
+          <div class="head-actions">
+            <button class="btn tiny ghost" id="im-compare" type="button" disabled>按住看原图</button>
+            <button class="btn tiny ghost" id="im-retry" type="button" disabled>换个结果</button>
+            <button class="btn tiny ghost" id="im-reset" type="button">还原图片</button>
+            <button class="btn tiny primary" id="im-run" type="button">去掉水印</button>
+            <button class="btn tiny primary" id="im-save" type="button" disabled>保存到下载目录</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="batch-image-card">
+      <div class="card-head with-action">
+        <div>
+          <h2>批量图片去水印</h2>
+          <p class="card-desc">选一个本机文件夹，列出里面的图片，勾选后一次处理完。同一平台同一版式的一批图，在上面单张卡片涂一次样，这里把位置套用到其余每张；斜向重复的防盗水印可以逐张自动扫。图片只在本机读，不上传。</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn tiny ghost" id="bi-pick" type="button">选择文件夹</button>
+        </div>
+      </div>
+
+      <p class="empty" id="bi-empty">还没有选文件夹。点右上角「选择文件夹」，用系统对话框挑，不用手填路径。</p>
+
+      <div id="bi-work" hidden>
+        <p class="batch-summary" id="bi-folder"></p>
+        <div class="im-bar">
+          <div class="im-tools">
+            <label class="im-size-label" for="bi-mode">处理方式</label>
+            <select id="bi-mode" class="wx-quality">
+              <option value="template">套用样图的蒙版位置</option>
+              <option value="tiled">逐张扫平铺水印</option>
+            </select>
+            <button class="btn tiny ghost" id="bi-take" type="button">取当前蒙版当样</button>
+            <select id="bi-pol" class="wx-quality" title="平铺水印本身的颜色" hidden>
+              <option value="light">白色水印</option>
+              <option value="dark">深色水印</option>
+            </select>
+          </div>
+          <div class="im-tools">
+            <button class="btn tiny ghost" id="bi-all" type="button">全选</button>
+            <button class="btn tiny ghost" id="bi-none" type="button">全不选</button>
+            <button class="btn tiny ghost" id="bi-same" type="button">只选同版式</button>
+          </div>
+        </div>
+        <p class="batch-summary" id="bi-template"></p>
+
+        <div class="bi-list" id="bi-list"></div>
+
+        <div class="im-actions">
+          <p class="batch-summary" id="bi-info"></p>
+          <div class="head-actions">
+            <button class="btn tiny ghost" id="bi-open" type="button" disabled>打开保存目录</button>
+            <button class="btn tiny ghost" id="bi-stop" type="button" disabled>停止</button>
+            <button class="btn tiny primary" id="bi-run" type="button">开始批量处理</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="accounts-card">
+      <div class="card-head with-action">
+        <div>
+          <h2>账号登录</h2>
+          <p class="card-desc">扫码一次，凭证保存在本机，之后不用再扫。抖音、微博、快手不登录也能用；小红书建议扫码；微信视频号不用扫码，见上方卡片。</p>
+        </div>
+        <button class="btn ghost danger-text" id="reset-all" type="button">恢复默认状态</button>
+      </div>
+      <ul class="account-list" id="account-list"></ul>
+    </section>
+
+    <section class="card" id="history-card">
+      <div class="card-head with-action">
+        <h2>下载记录</h2>
+        <div class="head-actions">
+          <button class="btn tiny ghost" id="btn-open-folder" type="button">打开下载目录</button>
+          <button class="btn tiny ghost" id="btn-clear-history" type="button">清理已完成</button>
+        </div>
+      </div>
+      <ul id="task-list" class="task-list"></ul>
+      <p class="empty" id="task-empty">还没有下载记录。</p>
+    </section>
+
+    <section class="card" id="settings-card">
+      <details>
+        <summary>设置</summary>
+        <div class="settings-body">
+          <div class="field">
+            <label for="set-dir">下载目录</label>
+            <div class="dir-row">
+              <input id="set-dir" type="text" readonly placeholder="点击右侧按钮选择文件夹">
+              <button class="btn ghost" id="btn-pick-dir" type="button">选择文件夹</button>
+            </div>
+            <p class="hint">从本机选择，避免手填路径出错。</p>
+          </div>
+          <div class="field">
+            <label for="set-browser">备用：读取浏览器登录状态</label>
+            <select id="set-browser"></select>
+            <p class="hint">优先使用上方扫码登录保存的凭证。这里是备用方式，新版浏览器可能读不到。</p>
+          </div>
+          <div class="field">
+            <label for="set-concurrent">同时下载数量</label>
+            <select id="set-concurrent">
+              <option value="1">1 个</option>
+              <option value="2">2 个</option>
+              <option value="3">3 个</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>登录凭证文件</label>
+            <p class="hint" id="cookie-status">正在检测…</p>
+          </div>
+          <label class="check">
+            <input id="set-author" type="checkbox"> 文件名带上作者名
+          </label>
+          <button class="btn primary" id="btn-save-config" type="button">保存设置</button>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <div id="toast-wrap" class="toast-wrap"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

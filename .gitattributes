@@ -1,0 +1,29 @@
+# 换行与编码规则。这些约定关系到脚本能否双击运行：
+#   - Windows 的 .bat 必须是纯 ASCII + CRLF，否则会一闪而过；
+#   - Mac 的 .command 必须是 LF；
+#   - install-win.ps1 带 UTF-8 BOM，Windows PowerShell 5.1 才认得里面的中文；
+#   - 使用说明.txt 带 BOM + CRLF，Windows 记事本打开不乱码。
+
+* text=auto
+
+# Windows 批处理：仓库内归一化为 LF，检出到工作区时还原为 CRLF
+*.bat     text eol=crlf
+*.cmd     text eol=crlf
+
+# Mac 双击脚本：始终 LF
+*.command text eol=lf
+*.sh      text eol=lf
+
+# 以下文件保持原样提交，不做换行 / 编码转换
+*.ps1        -text
+使用说明.txt  -text
+
+# 二进制文件
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.webp binary
+*.ico  binary
+*.zip  binary
+*.gz   binary

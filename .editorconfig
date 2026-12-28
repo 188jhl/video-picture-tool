@@ -1,0 +1,34 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{js,css,html,json,yml,yaml,md}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# Windows 批处理：纯 ASCII + CRLF
+[*.bat]
+end_of_line = crlf
+charset = utf-8
+
+# PowerShell 5.1 需要 UTF-8 BOM 才能正确读中文
+[*.ps1]
+end_of_line = crlf
+charset = utf-8-bom
+
+# Mac 双击脚本必须是 LF
+[*.command]
+end_of_line = lf
+
+# 给 Windows 同事看的说明文件：记事本友好
+[使用说明.txt]
+end_of_line = crlf
+charset = utf-8-bom

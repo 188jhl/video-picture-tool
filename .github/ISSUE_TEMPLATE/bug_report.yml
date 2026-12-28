@@ -1,0 +1,51 @@
+name: 问题反馈
+description: 安装失败、解析失败、下载失败或界面异常时使用
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先看 README 的「常见问题」。
+        请勿粘贴 cookies、账号信息、完整日志原文或本机绝对路径。
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows 10 / 11
+        - macOS
+        - 其他
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 出问题的环节
+      options:
+        - 安装环境 / 启动工具
+        - 单条或批量解析
+        - 主页解析
+        - 扫码登录
+        - 图片去水印（单张）
+        - 批量图片去水印
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: 涉及平台（如有）
+      placeholder: 例如：抖音 / 哔哩哔哩 / 小红书 / 快手 / 微博 / 视频号
+  - type: textarea
+    id: detail
+    attributes:
+      label: 问题描述与复现步骤
+      description: 做了什么、期望什么、实际发生了什么；有报错请贴关键的一句（去掉账号和个人信息）。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（可选）
+      description: 取 logs/app.log 的最后几行，请先删掉昵称、标题、本机路径等个人信息。
+      render: text

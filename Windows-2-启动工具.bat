@@ -1,0 +1,25 @@
+@echo off
+chcp 65001 >nul
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
+cd /d "%~dp0"
+
+set PYEXE=
+if exist ".env-python.txt" set /p PYEXE=<".env-python.txt"
+if defined PYEXE if not exist "%PYEXE%" set PYEXE=
+if not defined PYEXE set PYEXE=python
+
+"%PYEXE%" -c "import fastapi, uvicorn, yt_dlp, playwright" >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Environment is not ready.
+    echo         Please double-click the install file first: Windows-1-... .bat
+    echo.
+    pause
+    exit /b 1
+)
+
+echo.
+"%PYEXE%" app.py
+echo.
+pause
