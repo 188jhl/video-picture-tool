@@ -1,0 +1,24 @@
+name: 功能建议
+description: 希望支持的新平台、新功能或体验改进
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 现在用起来哪里不方便，或者缺什么功能？
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 希望怎么解决
+      description: 描述一下你期望的效果即可，不要求写技术方案。
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: 其他补充（可选）
+      description: 示例链接（请去掉个人隐私信息）、截图说明等。
+      render: text

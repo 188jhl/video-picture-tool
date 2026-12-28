@@ -1,0 +1,66 @@
+name: 代码检查
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 检查 Python 语法
+        run: python -m compileall -q app.py core
+
+      - name: 设置 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 检查前端 JS 语法
+        run: |
+          node --check static/app.js
+          node --check static/wm-core.js
+          node --check static/wm-worker.js
+
+      - name: 检查脚本换行与编码
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          for name in ["Windows-1-安装环境.bat", "Windows-2-启动工具.bat", "start.bat"]:
+              b = Path(name).read_bytes()
+              assert b.isascii(), f"{name} 必须是纯 ASCII，不能带 BOM 或中文"
+              assert b"\r\n" in b and b"\n" not in b.replace(b"\r\n", b""), f"{name} 必须是 CRLF 换行"
+
+          for name in ["Mac-1-安装环境.command", "Mac-2-启动工具.command"]:
+              b = Path(name).read_bytes()
+              assert b"\r" not in b, f"{name} 必须是 LF 换行"
+
+          for name in ["scripts/install-win.ps1", "使用说明.txt"]:
+              b = Path(name).read_bytes()
+              assert b.startswith(b"\xef\xbb\xbf"), f"{name} 必须带 UTF-8 BOM"
+              assert b"\r\n" in b, f"{name} 必须是 CRLF 换行"
+
+          print("换行与编码约定检查通过")
+          PY
+
+      - name: 确认没有误提交隐私文件
+        run: |
+          if git ls-files | grep -Eq '^(cookies|config\.json$|history\.db|\.env-python\.txt$|logs/|bin/|\.venv/|baocun/|browser/)'; then
+            echo "::error::发现运行时或隐私文件被纳入版本控制，请从仓库移除并加入 .gitignore。"
+            git ls-files | grep -E '^(cookies|config\.json$|history\.db|\.env-python\.txt$|logs/|bin/|\.venv/|baocun/|browser/)'
+            exit 1
+          fi
+          echo "未发现运行时或隐私文件"

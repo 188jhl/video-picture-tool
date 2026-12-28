@@ -93,6 +93,15 @@
 
 **平台差异**：视频号取回只有 Windows 能用（要读电脑版微信播放进程的内存），Mac 上点开会给明确说明，其余功能一致。Mac 的文件夹选择框走系统自带对话框，不依赖 tkinter。
 
+### 用 VS Code 开发与推送
+
+仓库自带 `.vscode/` 配置，用 VS Code 打开项目文件夹即可：
+
+- **F5**：以调试模式启动工具（首次打开时按右下角提示安装推荐的 Python 扩展）。
+- **终端 → 运行任务**：提供「安装环境」「启动工具」「语法检查（Python）」三个任务，Windows 与 macOS 自动选用对应脚本。
+- 编辑器的编码与缩进、`.bat` / `.command` / `.ps1` 的换行与 BOM 由 `.vscode/settings.json`、`.editorconfig` 和 `.gitattributes` 共同保证，正常编辑保存即可。
+- **推送到 GitHub**：打开左侧「源代码管理」（`Ctrl+Shift+G`），点「发布分支」，按提示登录 GitHub 并选择公开或私有仓库，之后每次改动都在这个面板里提交、推送。`.gitignore` 已经排除了登录凭证、下载记录、日志等运行时文件，提交前看一眼「更改」列表里没有它们即可。
+
 ### 发给同事或上传 GitHub 之前
 
 在「账号登录」卡片右上角点**「恢复默认状态」**，工具会把这些一次性清干净：
@@ -173,8 +182,19 @@ video-picture-tool/
 │   ├── wm-worker.js         把算法放到后台线程跑，界面不卡
 │   └── LICENSE-zerodrop.txt 上游许可全文
 ├── .github/
-│   └── ISSUE_TEMPLATE/
-│       └── bug_report.yml   问题反馈模板
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.yml        问题反馈模板
+│   │   └── feature_request.yml   功能建议模板
+│   ├── workflows/
+│   │   └── check.yml             推送 / PR 时检查语法、脚本编码与隐私文件
+│   ├── PULL_REQUEST_TEMPLATE.md  PR 自查清单
+│   └── dependabot.yml            依赖每月自动检查更新
+├── .vscode/
+│   ├── settings.json             编辑器设置（编码、缩进、搜索排除）
+│   ├── extensions.json           推荐安装的扩展
+│   ├── launch.json               F5 调试启动
+│   └── tasks.json                安装环境 / 启动工具 / 语法检查任务
+├── CONTRIBUTING.md          参与贡献与提交约定
 ├── LICENSE                  MIT 许可
 ├── SECURITY.md              安全与隐私说明（哪些文件不能提交）
 ├── .gitignore               本地运行产物不入库（凭证、记录、日志、成品等）

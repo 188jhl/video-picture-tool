@@ -58,7 +58,12 @@ __pycache__/
 # 编辑器 / 系统
 # ============================================================
 .idea/
-.vscode/
+# VS Code：只忽略个人本地设置，仓库里带一份团队共用配置
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
 *.swp
 *.swo
 .DS_Store

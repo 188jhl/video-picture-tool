@@ -1,0 +1,64 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "安装环境",
+      "detail": "首次使用或换电脑：补齐 Python、ffmpeg、依赖库、浏览器组件",
+      "type": "shell",
+      "windows": {
+        "command": "powershell",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/scripts/install-win.ps1"
+        ]
+      },
+      "osx": {
+        "command": "/bin/bash",
+        "args": ["${workspaceFolder}/Mac-1-安装环境.command"]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "启动工具",
+      "detail": "启动本地服务并自动打开浏览器，关闭终端即停止",
+      "type": "shell",
+      "windows": {
+        "command": "cmd",
+        "args": ["/d", "/c", "Windows-2-启动工具.bat"]
+      },
+      "osx": {
+        "command": "/bin/bash",
+        "args": ["${workspaceFolder}/Mac-2-启动工具.command"]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "语法检查（Python）",
+      "detail": "与 GitHub Actions 相同：编译检查 app.py 和 core/ 下的全部 .py",
+      "type": "shell",
+      "command": "python",
+      "args": ["-m", "compileall", "-q", "app.py", "core"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}
