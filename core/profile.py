@@ -541,6 +541,14 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
                 page.wait_for_timeout(site["settle"])
                 _wait_list(page, site)
                 items = _collect(page, site, want, api)
+            # 免登录的站点（抖音、B站）匿名访问时渲染更慢，再多给一轮机会，
+            # 免得用户看到「没有作品」以为账号是空的
+            if not items and api is None and not site["needs_login"]:
+                log.info("主页解析｜%s还是空的，再重载一次并多等一会儿", site["label"])
+                page.reload(wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(site["settle"] + 5000)
+                _wait_list(page, site)
+                items = _collect(page, site, want, api)
             # 短时间连着解析同一个平台会被限流，歇一会儿重来一次通常就好
             if api is not None and not items and api["error"]:
                 log.info("主页解析｜%s接口暂时不给数据：%s，等 25 秒重试一次", site["label"], api["error"])
@@ -566,11 +574,16 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
                 f"{site['label']}那边回了「{api['error']}」，是访问太频繁被临时挡了一下。"
                 "等一两分钟再点一次「解析主页」就行，不用重新扫码。"
             )
-        raise ParseError(
-            f"没有读到{site['label']}主页的作品。可能是登录已过期、账号没有公开作品，"
-            "或者页面改版了。"
-            + ("" if accounts.is_logged_in(key) else "先在「账号登录」里扫码，再点一次通常就好。")
-        )
+        if not site["needs_login"]:
+            tip = (
+                "这个平台不用登录也能读，多半是页面这次加载太慢或被临时挡了一下。"
+                "等十几秒再点一次「解析主页」通常就有了。"
+            )
+        elif accounts.is_logged_in(key):
+            tip = "登录可能过期了，在「账号登录」里重新扫一次码再试。"
+        else:
+            tip = "先在「账号登录」里扫码，再点一次通常就好。"
+        raise ParseError(f"没有读到{site['label']}主页的作品。" + tip)
 
     name = (author.get("name") or "").strip()
     brief = author.get("text") or ""

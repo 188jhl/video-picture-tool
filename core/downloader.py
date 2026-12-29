@@ -12,7 +12,7 @@ import yt_dlp
 
 from . import config, douyin, kuaishou, wechat, weibo
 from .errors import ParseError
-from .links import detect_platform, extract_url
+from .links import PLATFORMS, detect_platform, extract_url
 from .textsafe import safe_obj, safe_text
 
 # 「微信视频号」列表里的条目没有分享链接，用这个内部地址代表一条本机视频
@@ -87,6 +87,10 @@ def probe(
     if not url:
         raise ParseError("没有在粘贴的内容里找到链接，请确认已复制完整的分享信息。")
     platform = detect_platform(url)
+    if not platform:
+        # 不认识的站点直接说清楚，别让解析库的通用报错被翻成「需要登录」
+        labels = "、".join(label for _key, label, _hosts in PLATFORMS)
+        raise ParseError(f"暂不支持这个网站的链接。目前支持{labels}，请复制这些平台的分享链接。")
     # 各平台的标题、昵称都可能带着被截断的半个表情，统一在出口清一次，
     # 否则返回 JSON 时会编码失败，界面只看到一句 Internal Server Error
     return safe_obj(_probe_dispatch(url, platform, browser=browser, cookiefile=cookiefile))
