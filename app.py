@@ -113,12 +113,14 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+# 关掉自带的接口文档页，界面只有 static 里的那一套
 app = FastAPI(title="视频解析工具箱", docs_url=None, redoc_url=None, lifespan=lifespan)
 runner = TaskRunner()
 
 
 # ---------- 模型 ----------
 
+# 请求体模型：字段在这里声明，FastAPI 自动校验，缺字段会直接返回 422
 class ParseIn(BaseModel):
     url: str
 
@@ -127,11 +129,13 @@ class TextIn(BaseModel):
     text: str
 
 
+# meta 用解析结果原样回传，下载时不再重新解析一次
 class DownloadIn(BaseModel):
     meta: dict[str, Any]
     quality: str = "best"
 
 
+# 全部可选：只提交要改的项，没提交的保持原值
 class ConfigIn(BaseModel):
     download_dir: str | None = None
     browser: str | None = None
@@ -186,6 +190,7 @@ def get_config() -> dict[str, Any]:
 def set_config(body: ConfigIn) -> dict[str, Any]:
     patch = body.model_dump(exclude_none=True)
     if "max_concurrent" in patch:
+        # 并发数限制在 1–5，超出范围的输入按边界取值
         patch["max_concurrent"] = max(1, min(5, int(patch["max_concurrent"])))
     cfg = config.save(patch)
     cfg["browser_choices"] = config.BROWSER_CHOICES
@@ -220,6 +225,7 @@ def identify(body: TextIn) -> dict[str, Any]:
         log.warning("批量识别｜链接过多，本次只取前 %d 条，忽略 %d 条", limit, truncated)
 
     items: list[dict[str, Any]] = []
+    # 按「平台+作品编号」判重：同一条视频换个分享文案也能认出来
     seen: dict[tuple[str, str], int] = {}
     counts: dict[str, int] = {}
     for url in urls:
@@ -357,6 +363,7 @@ class WechatDownloadIn(BaseModel):
     quality: str = "best"
 
 
+# 封面缓存在内存里，列表反复刷新时不用重复去取图
 _wx_cover_cache: dict[str, bytes] = {}
 _cover_cache: dict[str, tuple[bytes, str]] = {}
 
@@ -394,6 +401,7 @@ def cover(url: str):
     from fastapi import Response
 
     host = (urlparse(url).hostname or "").lower()
+    # 只代取这些图片域名，避免这个接口变成任意地址的转发器
     allowed = (
         "sinaimg.cn", "weibo.com", "weibo.cn", "yximgs.com", "kwimgs.com", "gifshow.com",
         "douyinpic.com", "douyinstatic.com", "byteimg.com", "zjcdn.com", "hdslb.com",
@@ -417,6 +425,7 @@ def cover(url: str):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": referer})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
+            # 最多读 4MB，防止异常地址返回超大内容
             data = resp.read(4 * 1024 * 1024)
             kind = resp.headers.get("Content-Type", "image/jpeg")
     except Exception as exc:
@@ -434,6 +443,7 @@ def wechat_download(body: WechatDownloadIn) -> dict[str, Any]:
     except ParseError as exc:
         raise HTTPException(400, exc.message) from exc
     meta = {
+        # 列表条目没有分享链接，用内部地址占位，下载时按编号取
         "url": downloader.LOCAL_PREFIX + video.ident,
         "platform": "wechat",
         "platform_label": "微信视频号",
@@ -459,6 +469,7 @@ def cancel(task_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+# 重试是按原参数新建一条任务，旧记录保留，方便对照失败原因
 @app.post("/api/tasks/{task_id}/retry")
 def retry(task_id: str) -> dict[str, Any]:
     new_id = runner.retry(task_id)
@@ -473,6 +484,7 @@ def remove(task_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+# 只清完成、失败、已取消的记录，排队和下载中的保留
 @app.post("/api/tasks/clear")
 def clear() -> dict[str, Any]:
     return {"removed": storage.clear_finished()}
@@ -604,6 +616,7 @@ def image_save(body: ImageSaveIn) -> dict[str, Any]:
         raise HTTPException(400, "图片数据读不出来") from exc
     if not data:
         raise HTTPException(400, "图片是空的")
+    # 单张上限 60MB；base64 传回来还会比原文件大约三分之一
     if len(data) > 60 * 1024 * 1024:
         raise HTTPException(400, "图片超过 60MB，先缩小尺寸再保存")
 
@@ -615,6 +628,7 @@ def image_save(body: ImageSaveIn) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = downloader.safe_name(Path(body.filename or "图片").stem, 80)
     target = out_dir / f"{stem}.{kind}"
+    # 同名不覆盖，按 _1、_2 递增另存，避免把已有文件顶掉
     index = 1
     while target.exists():
         target = out_dir / f"{stem}_{index}.{kind}"
@@ -626,8 +640,10 @@ def image_save(body: ImageSaveIn) -> dict[str, Any]:
 
 # ---------- 批量图片：读本机文件夹 ----------
 
+# 一次最多列 300 张，超出的计入 skipped 交给界面提示
 _IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 _IMG_MAX = 300
+# 编号到真实路径的映射只存在内存里，重启服务后要重新选文件夹
 _img_sources: dict[str, Path] = {}
 _img_seq = 0
 
@@ -652,6 +668,7 @@ def image_scan(body: ImageScanIn) -> dict[str, Any]:
     if not folder.is_dir():
         raise HTTPException(400, "这个文件夹读不到，重新选一次")
 
+    # 只读图片头拿宽高，不解码整张图；打不开的计入 skipped
     from PIL import Image
 
     items: list[dict[str, Any]] = []
@@ -682,6 +699,7 @@ def image_scan(body: ImageScanIn) -> dict[str, Any]:
     return {"folder": str(folder), "items": items, "skipped": skipped, "limit": _IMG_MAX}
 
 
+# 按编号回原图给前端处理，路径不由前端传入
 @app.get("/api/image/local")
 def image_local(id: str) -> FileResponse:
     path = _img_sources.get(id)
@@ -692,6 +710,7 @@ def image_local(id: str) -> FileResponse:
 
 # ---------- 辅助 ----------
 
+# tkinter 是可选依赖：有些 Python 发行版没带，这时界面改为手动填路径
 def _tk_available() -> bool:
     try:
         import tkinter  # noqa: F401
@@ -736,6 +755,7 @@ def _ask_folder(title: str, initial: str) -> str:
     import tkinter as tk
     from tkinter import filedialog
 
+    # 隐藏 tk 主窗口、对话框置顶；用完销毁，不留残余窗口
     def _ask() -> str:
         root = tk.Tk()
         root.withdraw()
@@ -776,6 +796,7 @@ def open_folder() -> dict[str, Any]:
     return {"path": str(path)}
 
 
+# 8765 被占用就往后顺延，最多试 20 个端口
 def _free_port(start: int = 8765) -> int:
     for port in range(start, start + 20):
         with socket.socket() as s:
@@ -805,10 +826,12 @@ def main() -> None:
     def _open() -> None:
         webbrowser.open(url)
 
+    # 延迟 1.2 秒再开浏览器，等服务真正起来，避免打开时连接被拒
     threading.Timer(1.2, _open).start()
 
     import uvicorn
 
+    # 只绑 127.0.0.1，同一局域网里的其它机器访问不到
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

@@ -16,12 +16,14 @@ log = logging.getLogger("video_tool.tasks")
 
 class TaskRunner:
     def __init__(self) -> None:
+        # 并发上限在建池时定死，运行中改设置要重启服务才生效
         self._pool = ThreadPoolExecutor(max_workers=config.load()["max_concurrent"])
         self._cancel: set[str] = set()
         self._lock = threading.Lock()
 
     def submit(self, meta: dict[str, Any], quality: str) -> str:
         task_id = uuid.uuid4().hex[:12]
+        # 先落库再入队：界面轮询任务列表时能立刻看到这条 queued 记录
         storage.create({
             "id": task_id,
             "url": meta["url"],
@@ -36,6 +38,7 @@ class TaskRunner:
         return task_id
 
     def _run(self, task_id: str, url: str, quality: str, author: str = "") -> None:
+        # 每条任务开始时重新读配置，下载目录改了不必重启服务
         cfg = config.load()
         storage.update(task_id, status="downloading", progress=0.0)
         try:
@@ -43,6 +46,7 @@ class TaskRunner:
                 storage.update(task_id, status="cancelled", error="已取消")
                 return
 
+            # 取消在这里生效：进度回调抛 ParseError，打断解析库的下载循环
             def on_progress(pct: float, speed: str) -> None:
                 if task_id in self._cancel:
                     raise ParseError("已取消")
@@ -67,6 +71,7 @@ class TaskRunner:
                 finished_at=datetime.now().isoformat(timespec="seconds"),
             )
             log.info("任务 %s 下载完成｜文件=%s", task_id, path)
+        # 约定：message 恰好是「已取消」记为 cancelled，其余解析失败记 failed
         except ParseError as exc:
             status = "cancelled" if exc.message == "已取消" else "failed"
             storage.update(task_id, status=status, error=exc.message)
@@ -75,11 +80,13 @@ class TaskRunner:
             log.exception("任务 %s 异常", task_id)
             storage.update(task_id, status="failed", error=f"下载中断：{exc}")
 
+    # 只登记取消意图并立刻改状态；正在跑的线程要到下次进度回调才真正停下
     def cancel(self, task_id: str) -> None:
         with self._lock:
             self._cancel.add(task_id)
         storage.update(task_id, status="cancelled", error="已取消")
 
+    # 重试是用原元信息新建一条任务（新 id），旧记录保留，便于对照失败原因
     def retry(self, task_id: str) -> str | None:
         task = storage.get(task_id)
         if not task:

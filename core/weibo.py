@@ -73,10 +73,12 @@ def _clean_title(text: str) -> str:
     return (first or plain)[:80]
 
 
+# 访客凭证在进程内缓存，领一次复用；重启工具后会重新领
 _visitor_cookie = ""
 
 
 def _open(url: str, *, referer: str = "https://m.weibo.cn/", timeout: int = 30):
+    # 按手机版网页的请求头构造；已领到访客凭证时一并带上
     headers = {
         "User-Agent": MOBILE_UA,
         "Referer": referer,
@@ -111,6 +113,7 @@ def _get_visitor_cookie() -> str:
             ),
             timeout=25,
         ).read().decode("utf-8", "ignore")
+        # 两个访客接口都返回 JSONP，先剥掉回调函数名再解析
         info = json.loads(re.search(r"gen_callback\((.*)\);?$", body.strip(), re.S).group(1))["data"]
         query = urllib.parse.urlencode({
             "a": "incarnate", "t": info["tid"], "w": 3 if info.get("new_tid") else 2,
@@ -145,6 +148,7 @@ def expand_short(url: str) -> str:
     return found.group(0) if found else url
 
 
+# 判定顺序有意义：先认手机版正文号，再认视频页，最后认「用户号/正文号」形式
 def _classify(url: str) -> tuple[str, str]:
     for pattern, kind in ((_STATUS_RE, "status"), (_TV_RE, "video"), (_FID_RE, "video"), (_UID_BID_RE, "status")):
         found = pattern.search(url)
@@ -159,6 +163,7 @@ def _qualities(urls: dict[str, str]) -> tuple[list[dict[str, str]], dict[str, st
     for key, link in urls.items():
         if not isinstance(link, str) or not link.startswith("http"):
             continue
+        # 地址里的 template=宽x高 最准，取短边；没有就按档位名查表估
         found = _TEMPLATE_RE.search(link)
         if found:
             side = min(int(found.group(1)), int(found.group(2)))
@@ -173,6 +178,7 @@ def _qualities(urls: dict[str, str]) -> tuple[list[dict[str, str]], dict[str, st
     mapping: dict[str, str] = {}
     for side, key, link in tiers:
         qid = str(side) if side else key
+        # 同一短边可能对应多个地址，排序后只保留第一个
         if qid in mapping:
             continue
         mapping[qid] = link
@@ -216,6 +222,7 @@ def _probe_status(sid: str, url: str) -> dict[str, Any]:
 
     urls = page.get("urls") or {}
     if not urls:
+        # 老结构把地址放在 media_info 里，urls 为空时按这几个键兜底
         media = page.get("media_info") or {}
         urls = {k: media[k] for k in ("mp4_hd_url", "mp4_sd_url", "stream_url_hd", "stream_url") if media.get(k)}
     if not urls:
@@ -233,6 +240,7 @@ def _probe_status(sid: str, url: str) -> dict[str, Any]:
         "title": _clean_title(mb.get("text") or ""),
         "author": (mb.get("user") or {}).get("screen_name") or "",
         "cover": cover or "",
+        # 注意：duration 缺失时这里取的是 play_count（播放次数），单位并不是秒
         "duration": int(float(media.get("duration") or page.get("play_count") or 0)),
         "max_height": top,
         "qualities": qualities,
@@ -263,6 +271,7 @@ def _tidy_filename(path: str) -> str:
     if not cleaned or cleaned == body:
         return path
     dst = src.with_name(prefix + cleaned + src.suffix)
+    # 目标名已存在就保留原文件名，不覆盖已有文件
     if dst.exists():
         return path
     try:
@@ -297,6 +306,7 @@ def download(
 
     meta = _probe_status(ident, url)
     mapping = meta.get("quality_urls") or {}
+    # 选的档位不存在时退回最高档，而不是直接判失败
     direct = mapping.get(quality) or (next(iter(mapping.values())) if mapping else "")
     if not direct:
         raise ParseError("没有取到视频地址，这条微博的视频可能不支持下载。")

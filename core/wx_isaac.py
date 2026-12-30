@@ -6,7 +6,9 @@
 """
 from __future__ import annotations
 
+# 64 位掩码：Python 整数不会自动溢出，每步运算后都要按位与截回 64 位
 MASK = (1 << 64) - 1
+# ISAAC 规定的初始常量，8 个状态字都从它起步
 GOLDEN = 0x9E3779B97F4A7C13
 ENCRYPTED_SIZE = 131072  # 视频号只处理文件开头这么多字节
 
@@ -51,6 +53,7 @@ class Isaac64:
         self.mm = [0] * 256
         self._init(enc_key)
 
+    # 标准 ISAAC 初始化：先空转 4 轮混淆，再用种子做两遍填充，最后生成第一批随机数
     def _init(self, enc_key: int) -> None:
         a = b = c = d = e = f = g = h = GOLDEN
         self.seed[0] = enc_key & MASK
@@ -84,6 +87,7 @@ class Isaac64:
 
         self._shuffle()
 
+    # 每消费完 256 个数重洗一次；i%4 决定这一轮对 aa 用哪种位移变换
     def _shuffle(self) -> None:
         self.cc = (self.cc + 1) & MASK
         self.bb = (self.bb + self.cc) & MASK
@@ -104,6 +108,7 @@ class Isaac64:
             self.bb = (self.mm[(y >> 11) % 256] + x) & MASK
             self.seed[i] = self.bb
 
+    # 从 seed[255] 倒着取到 seed[0]，取空再洗牌，消费顺序与播放器一致
     def next_u64(self) -> int:
         result = self.seed[self.rand_cnt]
         if self.rand_cnt == 0:
@@ -120,6 +125,7 @@ def decrypt_data(data: bytes, decode_key: str | int, enc_len: int = ENCRYPTED_SI
         return data
     enc_len = min(enc_len, len(data))
     ctx = Isaac64(int(decode_key))
+    # 密钥流按 8 字节一组生成后截到 enc_len，整段按大端整数异或还原
     blocks = (enc_len + 7) // 8
     stream = b"".join(ctx.next_u64().to_bytes(8, "big") for _ in range(blocks))[:enc_len]
     head = int.from_bytes(data[:enc_len], "big") ^ int.from_bytes(stream, "big")

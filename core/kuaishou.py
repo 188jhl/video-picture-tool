@@ -79,6 +79,7 @@ def resolve_id(url: str) -> str:
 def _find_photo(node: Any) -> dict[str, Any] | None:
     """页面数据的外层键名会变化，直接找带视频地址的那一层。"""
     if isinstance(node, dict):
+        # 认标志字段而不是固定键路径：页面外层结构改版时这里不用跟着改
         if node.get("mainMvUrls"):
             return node
         for value in node.values():
@@ -110,6 +111,7 @@ def fetch_photo(url: str) -> dict[str, Any]:
     if start < 0:
         raise ParseError("快手分享页的数据结构变了，暂时取不到视频信息。")
     try:
+        # JSON 后面还跟着别的脚本，raw_decode 只取第一个完整对象
         state, _ = json.JSONDecoder().raw_decode(html[start:])
     except ValueError as exc:
         raise ParseError("快手分享页的数据读不出来，请稍后重试。") from exc
@@ -122,6 +124,7 @@ def fetch_photo(url: str) -> dict[str, Any]:
 
 def probe(url: str) -> dict[str, Any]:
     photo = fetch_photo(url)
+    # mainMvUrls 是同一条原片的多个 CDN 地址，下载时第一个失败可换下一个
     urls = [item.get("url") for item in (photo.get("mainMvUrls") or []) if item.get("url")]
     if not urls:
         raise ParseError("没有取到视频地址，这条内容可能不支持下载。")
@@ -141,6 +144,7 @@ def probe(url: str) -> dict[str, Any]:
         "cover": covers[0] if covers else "",
         "duration": duration,
         "max_height": height,
+        # 快手只给原片直链，没有清晰度阶梯，所以清晰度列表只有一档
         "qualities": [{"id": "best", "label": "无水印原片"}],
         "direct_urls": urls,
     }
@@ -169,8 +173,10 @@ def download(
         )
         if size == 0:
             raise ParseError("下载完成但没有拿到文件内容，请稍后重试。")
+        # 重复下载同一条时覆盖旧文件，不产生「xxx(1).mp4」这种副本
         target.unlink(missing_ok=True)
         tmp.replace(target)
+    # 失败就清掉 .part，免得下次续传接在半截坏文件后面
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

@@ -18,6 +18,7 @@ from .textsafe import safe_obj, safe_text
 # 「微信视频号」列表里的条目没有分享链接，用这个内部地址代表一条本机视频
 LOCAL_PREFIX = "wxlocal://"
 
+# 通用档位表；探测时按实际最高分辨率过滤，不列出平台没有的档
 QUALITY_PRESETS = [
     {"id": "best", "label": "最高画质"},
     {"id": "1080", "label": "1080P"},
@@ -50,6 +51,7 @@ def safe_name(text: str, limit: int = 80) -> str:
     return cleaned[:limit] or "未命名"
 
 
+# noplaylist 让合集链接只处理单条；quiet/noprogress 把输出交给本工具自己管
 def _base_opts(cookiefile: str | None, browser: str | None) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "quiet": True,
@@ -63,6 +65,7 @@ def _base_opts(cookiefile: str | None, browser: str | None) -> dict[str, Any]:
         "outtmpl": "%(title)s.%(ext)s",
         "restrictfilenames": False,
     }
+    # 扫码存下的凭证优先，没有才去读本机浏览器的登录状态
     if cookiefile:
         opts["cookiefile"] = cookiefile
     elif browser:
@@ -172,6 +175,7 @@ def probe_generic(
         info = entries[0]
 
     key, label = platform or ("", "未知平台")
+    # 只统计带 height 的档，纯音频流不参与清晰度判断
     formats = [f for f in (info.get("formats") or []) if f.get("height")]
     max_height = max((f["height"] for f in formats), default=0)
     duration = info.get("duration") or 0
@@ -192,6 +196,7 @@ def probe_generic(
     })
 
 
+# download=False 只取元信息，不产生下载流量
 def _probe_once(url: str, opts: dict[str, Any]) -> dict[str, Any] | None:
     with yt_dlp.YoutubeDL(opts) as ydl:
         return ydl.extract_info(url, download=False)
@@ -298,12 +303,14 @@ def download_generic(
     prefix = f"{label}_" if platform else ""
     if with_author and author:
         prefix += f"{safe_name(author, 30)}_"
+    # 记下下载前的文件名和修改时间，下载后据此认出成品（同名重下靠时间判断）
     before = {p.name: p.stat().st_mtime for p in Path(out_dir).iterdir() if p.is_file()}
 
     opts = _base_opts(cookiefile, browser)
     opts.update({
         "format": _format_selector(quality),
         "outtmpl": str(Path(out_dir) / (prefix + "%(title)s.%(ext)s")),
+        # 画面和声音分成两条流时要合并成 mp4，这一步依赖 ffmpeg
         "merge_output_format": "mp4",
         "progress_hooks": [_make_hook(on_progress)],
         "writethumbnail": False,
@@ -344,6 +351,7 @@ def _download_once(url: str, opts: dict[str, Any]) -> None:
         ydl.download([url])
 
 
+# 把解析库的进度事件换算成百分比；finished 只表示分片下完，后面还要合并
 def _make_hook(callback: Callable[[float, str], None] | None):
     def hook(d: dict[str, Any]) -> None:
         if callback is None:
@@ -354,6 +362,7 @@ def _make_hook(callback: Callable[[float, str], None] | None):
             done = d.get("downloaded_bytes") or 0
             pct = (done / total * 100) if total else 0
             speed = d.get("speed") or 0
+            # 封顶 99.9%，真正的 100% 由任务完成时写入
             callback(min(pct, 99.9), _fmt_speed(speed))
         elif status == "finished":
             callback(99.0, "合并中")
@@ -370,11 +379,13 @@ def _find_new_file(out_dir: str, before: dict[str, float]) -> str:
     fresh = [
         p for p in root.iterdir()
         if p.is_file()
+        # .part/.ytdl/.temp 是中间文件，不算成品
         and not p.name.endswith((".part", ".ytdl", ".temp"))
         and (p.name not in before or p.stat().st_mtime > before[p.name] + 0.5)
     ]
     if not fresh:
         raise ParseError("下载完成但没有找到输出文件，请检查下载目录是否可写。")
+    # 有多个新文件时取最新的那个：合并后的成品最后落地
     return str(max(fresh, key=lambda p: p.stat().st_mtime))
 
 
@@ -392,6 +403,7 @@ def _fmt_speed(speed: float) -> str:
 
 def _translate_error(raw: str) -> str:
     """把解析库的英文报错翻译成能直接看懂的中文。"""
+    # 按特征词逐条匹配，顺序即优先级：越具体的原因排在越前面
     low = raw.lower()
     if "failed to decrypt with dpapi" in low:
         return "浏览器新版本加密了登录信息，工具读不到。请按说明导出 cookies.txt 放到工具目录，或在设置里换一个浏览器。"
@@ -406,6 +418,7 @@ def _translate_error(raw: str) -> str:
             return ("小红书这条笔记没取到视频。可能是图文笔记；如果是视频，"
                     "请从 App 的分享里复制完整链接（要带 xsec_token），或先在「账号登录」里扫码。")
         return "这条内容里没有可下载的视频，可能是图文、图集或已下架。"
+    # 这条命中面很宽，必须排在具体原因之后，否则别的问题都会被说成要登录
     if "login" in low or "cookie" in low:
         return "这个视频需要登录后才能解析。请先在浏览器登录对应平台，确认能正常播放；如果仍然失败，按说明导出 cookies.txt。"
     if "requested format is not available" in low:

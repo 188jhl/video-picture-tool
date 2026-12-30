@@ -20,10 +20,13 @@ from typing import Any
 
 logger = logging.getLogger("video_tool")
 
+# 只申请「查询信息 + 读内存」两种权限，不申请写内存
 PROCESS_QUERY_INFORMATION = 0x0400
 PROCESS_VM_READ = 0x0010
 MEM_COMMIT = 0x1000
+# 只读这几种页保护属性，守护页和不可读页一律跳过
 READABLE = {0x02, 0x04, 0x20, 0x40}
+# 单块超过 64MB 就跳过，避免一次分配过大的缓冲区
 MAX_REGION = 64 * 1024 * 1024
 
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -60,6 +63,7 @@ class WxVideo:
     codec: str = ""
     qualities: list[dict[str, Any]] = field(default_factory=list)
 
+    # 用地址里的 encfilekey 当稳定编号：同一条视频换了 token 也认得出
     @property
     def ident(self) -> str:
         m = re.search(r"encfilekey=([^&]+)", self.url)
@@ -68,6 +72,7 @@ class WxVideo:
     def download_url(self, file_format: str = "") -> str:
         """拼出完整下载地址。指定 file_format 可切换清晰度。"""
         url = self.url + self.token
+        # 先去掉原有的清晰度标记再拼新的，避免同名参数出现两次
         url = re.sub(r"&X-snsvideoflag=[^&]*", "", url)
         fmt = file_format or self.file_format
         if fmt:
@@ -103,6 +108,7 @@ def find_wechat_pids() -> list[int]:
         pid = arr[i]
         if not pid:
             continue
+        # 打不开的进程（系统进程、权限不足）直接跳过，不影响其它进程
         handle = _kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, False, pid)
         if not handle:
             continue
@@ -112,11 +118,13 @@ def find_wechat_pids() -> list[int]:
         if not ok:
             continue
         name = buf.value.rsplit("\\", 1)[-1].lower()
+        # 新旧版微信的播放进程名不同，三种都认
         if name in ("wechatappex.exe", "weixin.exe", "wechat.exe"):
             pids.append(pid)
     return pids
 
 
+# 以 decode_key 为锚点：它紧挨着视频地址，先找密钥再回溯取地址
 _KEY_RE = re.compile(rb'"decode_key"\s*:\s*"(\d+)"')
 _URL_RE = re.compile(rb'"url"\s*:\s*"(https://finder\.video\.qq\.com/251/20302/stodownload\?[^"]+)"')
 _TOKEN_RE = re.compile(rb'"url_token"\s*:\s*"([^"]*)"')
@@ -153,6 +161,7 @@ def _find_owner(data: bytes) -> dict[str, dict[str, str]]:
     """从完整内容对象里取作者和标题，并顺带取出它对应的视频地址。"""
     result: dict[str, dict[str, str]] = {}
     for match in _FEED_RE.finditer(data):
+        # 标题对象后面 400 字节内应出现视频地址，用它把作者标题和地址对上
         tail = data[match.end(): match.end() + 400]
         url = _URL_RE.search(tail)
         if not url:
@@ -185,6 +194,7 @@ def _best_spec(specs: list[dict[str, Any]]) -> dict[str, Any]:
     )
 
 
+# 密钥前 4 万字节内找最近的 url，后 6000 字节内找 url_token；缺 token 就丢弃
 def _parse_at(data: bytes, pos: int, key: int) -> WxVideo | None:
     left = data[max(0, pos - 40000): pos]
     right = data[pos: pos + 6000]
@@ -192,6 +202,7 @@ def _parse_at(data: bytes, pos: int, key: int) -> WxVideo | None:
     urls = list(_URL_RE.finditer(left))
     if not urls:
         return None
+    # 取离密钥最近的那条地址：同一块内存里可能留着多条历史地址
     url = urls[-1].group(1).decode("utf-8", "ignore")
 
     token_match = _TOKEN_RE.search(right)
@@ -201,6 +212,7 @@ def _parse_at(data: bytes, pos: int, key: int) -> WxVideo | None:
 
     video = WxVideo(url=url, token=token, decode_key=key)
 
+    # 封面和时长同样取最近一次出现的值
     cover = _COVER_RE.findall(left)
     if cover:
         video.cover = cover[-1].decode("utf-8", "ignore")
@@ -257,6 +269,7 @@ def scan_process(pid: int) -> tuple[dict[str, WxVideo], dict[str, dict[str, str]
             handle, ctypes.c_void_p(address), ctypes.byref(info), ctypes.sizeof(info)
         ):
             size = info.RegionSize
+            # 只扫已提交、可读、且不超过上限的内存块
             if (
                 info.State == MEM_COMMIT
                 and info.Protect in READABLE
@@ -278,9 +291,11 @@ def scan_process(pid: int) -> tuple[dict[str, WxVideo], dict[str, dict[str, str]
                         video = _parse_at(data, match.start(), key)
                         if video is None:
                             continue
+                        # 同一编号保留文件更大的那份
                         old = found.get(video.ident)
                         if old is None or video.file_size > old.file_size:
                             found[video.ident] = video
+            # 按块步进继续查询；超过用户态地址上限就停
             address = (info.BaseAddress or 0) + size
             if address > 0x7FFFFFFFFFFF:
                 break
@@ -307,6 +322,7 @@ def collect() -> list[WxVideo]:
             old = merged.get(ident)
             if old is None or video.file_size > old.file_size:
                 merged[ident] = video
+    # 地址和作者标题来自两种副本，最后按编号合并到一起
     for ident, video in merged.items():
         info = meta.get(ident)
         if info:

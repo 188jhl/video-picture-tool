@@ -57,6 +57,7 @@ WAIT_TIMEOUT = 300  # 最长等待扫码的秒数
 POLL_INTERVAL = 1.2
 
 
+# 凭证文件放在工具目录、按平台分开，删掉工具目录就一起没了
 def cookie_file(key: str) -> Path:
     return config.APP_DIR / f"cookies_{key}.txt"
 
@@ -86,6 +87,7 @@ def is_logged_in(key: str) -> bool:
     for line in text.splitlines():
         if not line.strip() or line.startswith("#"):
             continue
+        # Netscape 格式每行 7 列：第 6 列是名字、第 7 列是值，值为空的行不算数
         parts = line.split("\t")
         if len(parts) >= 7 and parts[6]:
             names.add(parts[5])
@@ -108,6 +110,7 @@ def _write_cookies(path: Path, cookies: list[dict[str, Any]]) -> int:
         name = c.get("name") or ""
         if not domain or not name:
             continue
+        # 域名以点开头表示包含子域，这一列要写 TRUE
         include_sub = "TRUE" if domain.startswith(".") else "FALSE"
         secure = "TRUE" if c.get("secure") else "FALSE"
         expires = c.get("expires") or 0
@@ -115,6 +118,7 @@ def _write_cookies(path: Path, cookies: list[dict[str, Any]]) -> int:
             expires = int(expires)
         except (TypeError, ValueError):
             expires = 0
+        # 会话 Cookie 的 expires 是 -1，写文件时统一记 0
         if expires < 0:
             expires = 0
         lines.append(
@@ -133,6 +137,7 @@ def _write_cookies(path: Path, cookies: list[dict[str, Any]]) -> int:
     return count
 
 
+# 把浏览器组件的英文报错按特征翻成能照做的中文，未命中给通用兜底
 def _translate(raw: str) -> str:
     low = raw.lower()
     if "executable doesn't exist" in low or "msedge" in low and "not found" in low:
@@ -159,6 +164,7 @@ class AccountManager:
         self._stop: set[str] = set()
         self._confirm: set[str] = set()
         self._threads: dict[str, threading.Thread] = {}
+        # 每重新扫一次码递增编号，旧线程晚到的结果按编号丢弃
         self._gen: dict[str, int] = {}
 
     # ---------- 状态 ----------
@@ -226,6 +232,7 @@ class AccountManager:
             self._confirm.add(key)
         return True
 
+    # 只登记取消意图，登录线程在下一次轮询时看到才退出
     def cancel(self, key: str) -> bool:
         with self._lock:
             self._stop.add(key)
@@ -233,6 +240,7 @@ class AccountManager:
                 self._states[key] = {"state": "idle", "message": "已取消扫码"}
         return True
 
+    # 只删本机凭证文件，不去平台注销，也不动浏览器里原有的登录
     def logout(self, key: str) -> bool:
         if key not in PLATFORMS:
             return False
@@ -304,6 +312,7 @@ class AccountManager:
 
             deadline = time.time() + WAIT_TIMEOUT
             handed = False
+            # 最长等 5 分钟，每 1.2 秒查一次 Cookie；用户也可手动确认
             while time.time() < deadline:
                 if key in self._stop:
                     self._set(key, "idle", "已取消扫码", gen)
@@ -312,6 +321,7 @@ class AccountManager:
                     self._set(key, "idle", "窗口已关闭，没有完成扫码，点「扫码登录」可以重新打开", gen)
                     return
 
+                # 只取这个临时窗口的 Cookie，不读本机浏览器的登录数据
                 cookies = ctx.cookies()
                 values = {c.get("name"): c.get("value") or "" for c in cookies}
                 manual = key in self._confirm
@@ -336,6 +346,7 @@ class AccountManager:
                     if manual and not auto:
                         # 没有自动识别出登录态，按用户确认的来
                         self._confirm.discard(key)
+                    # 存成 Netscape 格式，解析库和主页解析都直接读这个文件
                     count = _write_cookies(cookie_file(key), cookies)
                     _meta_file(key).write_text(
                         json.dumps(
@@ -375,4 +386,5 @@ class AccountManager:
                     pass
 
 
+# 全局单例：状态在进程内共享，重启工具后都回到 idle
 manager = AccountManager()

@@ -8,6 +8,7 @@ from typing import Any
 
 from .config import DB_FILE
 
+# 读写共用一把锁串行化：sqlite3 连接不能跨线程复用，这里每次现开现关
 _LOCK = threading.Lock()
 
 _SCHEMA = """
@@ -70,6 +71,7 @@ def create(task: dict[str, Any]) -> None:
         )
 
 
+# 列名由调用方的关键字参数拼进 SQL，值仍走占位符；调用方只传表里已有的列
 def update(task_id: str, **fields: Any) -> None:
     if not fields:
         return
@@ -97,6 +99,7 @@ def delete(task_id: str) -> None:
         conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
 
 
+# 只清终态记录，queued/downloading 保留，免得把正在下的任务从界面抹掉
 def clear_finished() -> int:
     with _LOCK, _connect() as conn:
         cur = conn.execute("DELETE FROM tasks WHERE status IN ('done','failed','cancelled')")
@@ -110,6 +113,7 @@ def clear_all() -> int:
         try:
             cur = conn.execute("DELETE FROM tasks")
             conn.execute("DELETE FROM favorites")
+            # 这里没用 with conn 管理事务，必须自己 commit，否则删除不落盘
             conn.commit()
             return cur.rowcount
         finally:
@@ -133,6 +137,7 @@ def vacuum() -> None:
 
 # ---------- 收藏的博主 ----------
 
+# 主键是「平台:uid」，同一个人重复收藏走 upsert，只更新名称、头像和链接
 def add_favorite(item: dict[str, Any]) -> None:
     key = f"{item['platform']}:{item['uid']}"
     with _LOCK, _connect() as conn:

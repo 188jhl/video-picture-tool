@@ -24,6 +24,7 @@ _URL_CHARS = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+"
 _SCHEME_RE = re.compile(r"https?://" + _URL_CHARS)
 
 # 有些分享文字不带 http 前缀，按已知域名再补捞一遍
+# 开头的 (?<![\w.@/-]) 防止从邮箱或更长路径中间截出半截域名
 _BARE_RE = re.compile(
     r"(?<![\w.@/-])(?:[a-z0-9-]+\.)*"
     r"(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv|xiaohongshu\.com|xhslink\.com"
@@ -75,6 +76,7 @@ def _clean(raw: str) -> str:
     return raw.rstrip(_TRAILING)
 
 
+# 按域名子串匹配，命中顺序就是 PLATFORMS 的排列顺序；都不中返回 None
 def detect_platform(url: str) -> tuple[str, str] | None:
     low = (url or "").lower()
     for key, label, hosts in PLATFORMS:
@@ -103,10 +105,12 @@ def extract_all(text: str) -> list[str]:
         if cleaned:
             found.append((start, "https://" + cleaned))
 
+    # 两轮扫描的结果按原文出现位置排序，列表顺序与用户粘贴的顺序一致
     found.sort(key=lambda item: item[0])
     seen: set[str] = set()
     ordered: list[str] = []
     for _, url in found:
+        # 去重只忽略末尾斜杠；query 不同算两条，小红书笔记的 xsec_token 就在 query 里
         key = url.rstrip("/")
         if key in seen:
             continue

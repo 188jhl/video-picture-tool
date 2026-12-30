@@ -1,3 +1,4 @@
+/* 全站配色和圆角集中在这里，换主题只改这几个变量 */
 :root {
   --brand: #57c2a4;
   --brand-deep: #3ea98b;
@@ -12,6 +13,7 @@
   --radius: 16px;
 }
 
+/* 统一 border-box：下面的宽高都含内边距和边框 */
 * { box-sizing: border-box; }
 
 body {
@@ -206,6 +208,7 @@ textarea::placeholder { color: #a9b7c0; }
   flex: 0 0 auto;
 }
 
+/* min-width:0 是省略号生效的前提：flex 子项默认不会缩到内容宽度以下 */
 .result-text { flex: 1; min-width: 0; }
 
 .result-title {
@@ -426,6 +429,7 @@ select:focus, input[type="text"]:focus {
 
 .batch-summary { margin: 0; font-size: 12.5px; color: var(--ink-3); }
 
+/* 条目多时限高滚动，避免把下面的卡片顶出屏幕 */
 .batch-list { max-height: 420px; }
 
 .batch-item .wx-title {
@@ -454,6 +458,7 @@ select:focus, input[type="text"]:focus {
 .wx-meta.bad { color: #c0392b; }
 
 /* 微信视频号列表 */
+/* 视频号、批量粘贴、主页三处列表共用这套样式 */
 .wx-list {
   list-style: none;
   margin: 16px 0 0;
@@ -538,6 +543,7 @@ select:focus, input[type="text"]:focus {
 .im-size-label { font-size: 12.5px; color: var(--ink-3); }
 .im-tools input[type="range"] { width: 110px; accent-color: var(--brand-deep); }
 
+/* touch-action:none 让触屏涂抹不被浏览器的滚动手势抢走 */
 .im-stage {
   margin-top: 12px;
   border: 1px solid var(--line);
@@ -550,6 +556,7 @@ select:focus, input[type="text"]:focus {
   cursor: crosshair;
 }
 
+/* 相对定位 + line-height:0：蒙版才能严丝合缝盖住图片，不留行高空隙 */
 .im-frame { position: relative; line-height: 0; }
 
 .im-frame canvas {
@@ -558,6 +565,7 @@ select:focus, input[type="text"]:focus {
   height: 100%;
 }
 
+/* 蒙版层不接指针事件，涂抹统一由 im-stage 处理，坐标再换算回图片像素 */
 .im-mask {
   position: absolute;
   left: 0;
@@ -627,6 +635,7 @@ select:focus, input[type="text"]:focus {
 .bi-state.err { background: #fdecec; color: #c0392b; }
 .bi-state.skip { background: #fff4e0; color: #b26a00; }
 
+/* 窄屏：列表行允许换行，操作按钮单独占一行右对齐 */
 @media (max-width: 720px) {
   .wx-item { flex-wrap: wrap; }
   .wx-ops { width: 100%; justify-content: flex-end; }
@@ -803,6 +812,7 @@ details summary {
 
 /* ---------- 轻提示 ---------- */
 
+/* 固定在底部居中；pointer-events:none 保证提示不挡住下面的按钮 */
 .toast-wrap {
   position: fixed;
   left: 50%;
@@ -839,6 +849,7 @@ details summary {
   to   { opacity: 1; transform: none; }
 }
 
+/* 手机宽度：结果卡改竖排，封面占满宽度，按钮均分一行 */
 @media (max-width: 560px) {
   .card { padding: 18px; }
   .result-main { flex-direction: column; }

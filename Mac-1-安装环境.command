@@ -2,6 +2,7 @@
 # 视频解析工具箱 · Mac 环境安装
 # 首次使用如果双击打不开，见同目录 README 的「Mac 第一次打开」一节。
 
+# 切到脚本所在目录，双击时的工作目录不一定是工具目录
 cd "$(dirname "$0")" || exit 1
 ROOT="$(pwd)"
 PY_VERSION="3.11.9"
@@ -15,6 +16,7 @@ ok()   { printf '    [完成] %s\n' "$1"; }
 warn() { printf '    [注意] %s\n' "$1"; }
 die()  { printf '\n    [失败] %s\n\n' "$1"; read -r -p "按回车键关闭" _; exit 1; }
 
+# 三次重试，且要求文件非空：curl 失败时也可能留下一个空文件
 fetch() {  # fetch 地址 目标文件
   local url="$1" dst="$2" i
   for i in 1 2 3; do
@@ -27,11 +29,13 @@ fetch() {  # fetch 地址 目标文件
   return 1
 }
 
+# 候选顺序：工具自己的 .venv 优先，其次新版本，最后系统自带的 python3
 find_python() {
   local c
   for c in "$ROOT/.venv/bin/python" python3.12 python3.11 python3 \
            /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
     command -v "$c" >/dev/null 2>&1 || [ -x "$c" ] || continue
+    # 真正跑一次版本判断，光看命令存在不算数（系统自带的版本可能偏低）
     "$c" -c 'import sys;raise SystemExit(0 if sys.version_info[:2]>=(3,10) else 1)' 2>/dev/null || continue
     printf '%s' "$c"
     return 0
@@ -58,6 +62,7 @@ if [ -z "$SYS_PY" ]; then
   PKG="$HOME/Downloads/python-${PY_VERSION}-macos11.pkg"
   fetch "$PY_MIRROR" "$PKG" || die "Python 下载失败，请检查网络后重试。"
   ok "已下载到 $PKG，接下来会打开安装器，请一路点「继续」并输入开机密码"
+  # pkg 安装要输开机密码，没法静默完成，只能打开安装器让用户点
   open "$PKG"
   read -r -p "安装完成后按回车继续..." _
   SYS_PY="$(find_python)"
@@ -67,6 +72,7 @@ ok "使用 $("$SYS_PY" -V 2>&1)（$SYS_PY）"
 
 # ---------- 2. 独立环境 + 依赖库 ----------
 step "第 2 步 / 共 4 步：建立工具自己的运行环境并装依赖库"
+# 依赖装进工具目录内的 .venv，不动系统 Python，删掉文件夹即可清干净
 PY="$ROOT/.venv/bin/python"
 if [ ! -x "$PY" ]; then
   "$SYS_PY" -m venv "$ROOT/.venv" || die "创建运行环境失败。"
@@ -83,6 +89,7 @@ else
              "https://mirrors.aliyun.com/pypi/simple/|mirrors.aliyun.com" \
              "https://mirrors.cloud.tencent.com/pypi/simple|mirrors.cloud.tencent.com" \
              "https://pypi.org/simple|pypi.org"; do
+    # 每个源写成「地址|主机名」，主机名为空表示不加 --trusted-host
     URL="${SRC%%|*}"; HOST="${SRC##*|}"
     say "    试这个源：$URL"
     if [ -n "$HOST" ]; then
@@ -100,6 +107,7 @@ else
     || die "依赖库装完仍不可用，请把本窗口内容截图反馈。"
   ok "依赖库安装完成"
 fi
+# 记下 .venv 里的解释器，启动脚本据此运行
 printf '%s\n' "$PY" > "$ROOT/.env-python.txt"
 
 # ---------- 3. ffmpeg ----------
@@ -110,6 +118,7 @@ if [ -x "$ROOT/bin/ffmpeg" ] && [ -x "$ROOT/bin/ffprobe" ]; then
 elif command -v ffmpeg >/dev/null 2>&1; then
   ok "系统里已有 ffmpeg，直接用它"
 else
+  # Apple 芯片和 Intel 的二进制不同，按架构选包
   case "$(uname -m)" in
     arm64) ARCH="darwin-arm64" ;;
     *)     ARCH="darwin-x64" ;;
@@ -121,6 +130,7 @@ else
   fetch "$FF_BASE/ffprobe-$ARCH.gz" "$ROOT/bin/ffprobe.gz" || die "ffprobe 下载失败，请检查网络后重试。"
   gunzip -f "$ROOT/bin/ffprobe.gz" || die "ffprobe 解压失败，请重新运行本脚本。"
   chmod +x "$ROOT/bin/ffmpeg" "$ROOT/bin/ffprobe"
+  # 去掉下载隔离标记，否则首次运行会被 Gatekeeper 拦下
   xattr -dr com.apple.quarantine "$ROOT/bin" 2>/dev/null
   "$ROOT/bin/ffmpeg" -version >/dev/null 2>&1 || die "ffmpeg 下载后无法运行，请重新运行本脚本。"
   ok "已放到工具目录的 bin 里"
@@ -132,6 +142,7 @@ if [ -d "/Applications/Microsoft Edge.app" ] || [ -d "$HOME/Applications/Microso
   ok "本机已有 Edge，直接用，不额外下载"
 else
   warn "本机没有 Edge，改为下载浏览器组件（实测约 400-460MB，网络慢时会久一些）"
+  # 先探镜像是否可达，可达才切换下载地址；失败就保持官方源
   if curl -sSI -m 10 "https://registry.npmmirror.com/-/binary/playwright/builds/" 2>/dev/null | head -1 | grep -q "200"; then
     export PLAYWRIGHT_DOWNLOAD_HOST="https://registry.npmmirror.com/-/binary/playwright"
     ok "浏览器组件走国内镜像下载"
@@ -144,6 +155,7 @@ else
   ok "浏览器组件已就绪"
 fi
 
+# 压缩包解压后可能丢失可执行位，这里补上，下次才能直接双击
 chmod +x "$ROOT/Mac-1-安装环境.command" "$ROOT/Mac-2-启动工具.command" 2>/dev/null
 
 say ""

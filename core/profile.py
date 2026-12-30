@@ -30,6 +30,7 @@ from .textsafe import safe_obj
 
 log = logging.getLogger("video_tool.profile")
 
+# 主页统一用桌面 UA，下面的卡片选择器都是按桌面版页面写的
 UA_DESKTOP = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -37,6 +38,8 @@ UA_DESKTOP = (
 
 # ---------- 抖音 ----------
 
+# 抖音列表脚本：从 /video/ 链接取编号，标题优先用无障碍标签，
+# 卡片文字只用来读播放量和置顶；标题按码点截断，避免留下半个表情
 _DY_LIST = """
 () => {
   const out = []; const seen = new Set();
@@ -82,6 +85,7 @@ _DY_AUTHOR = """
 }
 """
 
+# 抖音的作品列表在内层容器里，这里同时滚指定容器、窗口和其它可滚元素
 _SCROLL_JS = """
 (sel) => {
   const c = document.querySelector(sel);
@@ -95,6 +99,7 @@ _SCROLL_JS = """
 
 # ---------- 哔哩哔哩 ----------
 
+# B站列表脚本：编号取 BV 号，播放量和时长来自封面右下角的统计文字
 _BILI_LIST = """
 () => {
   const out = []; const seen = new Set();
@@ -264,6 +269,8 @@ def _ks_feed_item(feed: dict[str, Any]) -> dict[str, Any] | None:
         "note": "",
     }
 
+# 每个平台一条配置：地址规则、翻页方式、页面脚本和等待时长
+# 新增平台只要在这里加一条，取数之外的流程都是公用的
 SITES: dict[str, dict[str, Any]] = {
     "douyin": {
         "label": "抖音",
@@ -278,6 +285,7 @@ SITES: dict[str, dict[str, Any]] = {
         "author_js": _DY_AUTHOR,
         "strip_author_prefix": True,
         "wait_for": 'a[href*="/video/"]',
+        # settle 是首屏等待毫秒数，step_wait 是每次翻页后的等待，max_steps 是翻页上限
         "settle": 6500,
         "step_wait": 2000,
         "max_steps": 40,
@@ -375,6 +383,7 @@ def _load_cookies(key: str) -> list[dict[str, Any]]:
         out.append({
             "name": name, "value": value, "domain": domain, "path": cpath or "/",
             "secure": secure.upper() == "TRUE",
+            # 过期时间小于等于 0 的统一写 -1，浏览器按会话 Cookie 处理
             "expires": exp if exp > 0 else -1,
             "httpOnly": False,
         })
@@ -403,6 +412,7 @@ def _collect(page, site: dict[str, Any], want: int, api: dict[str, Any] | None =
     only = site.get("only_field")
     stalled = 0
 
+    # 配了 only_field 的平台按「视频条数」判够不够，图文不计数
     def enough() -> bool:
         if api is not None and (api["done"] or api["error"]):
             return True
@@ -410,6 +420,7 @@ def _collect(page, site: dict[str, Any], want: int, api: dict[str, Any] | None =
             return len(items) >= want
         return sum(1 for it in items if it.get(only)) >= want
 
+    # 最多翻 max_steps 轮；连续 3 轮没有新编号就认为已经到底
     for _ in range(site["max_steps"]):
         if enough():
             break
@@ -474,6 +485,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
         raise ParseError(f"{site['label']}主页要先在「账号登录」里扫码，列表才对登录用户显示。")
 
     cookies = _load_cookies(key)
+    # 目标条数夹在 6–300：太少翻页没意义，太多会让浏览器滚很久
     want = max(6, min(int(want or 24), 300))
     target = site["canonical"].format(uid=uid)
 
@@ -484,6 +496,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
 
     started = time.time()
     with sync_playwright() as pw:
+        # 主页解析用无头浏览器，用户不需要看到窗口
         browser = env.launch_browser(pw, headless=True)
         try:
             ctx = browser.new_context(
@@ -491,6 +504,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
                 locale="zh-CN",
                 user_agent=UA_DESKTOP,
             )
+            # 把扫码存下的凭证注入这个临时窗口，页面才会按登录用户渲染
             if cookies:
                 ctx.add_cookies(cookies)
             page = ctx.new_page()
@@ -500,6 +514,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
             if site.get("feed_api"):
                 api = {"items": [], "ids": set(), "done": False, "author": {}, "error": ""}
 
+                # 用默认参数绑定当前 api/site：回调在翻页过程中异步触发
                 def on_response(resp, _api=api, _site=site):
                     if _site["feed_api"] not in resp.url:
                         return
@@ -557,6 +572,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
                 page.reload(wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(site["settle"])
                 items = _collect(page, site, want, api)
+            # 账号信息放到翻页之后再读，避免首屏还没渲染出昵称
             author = page.evaluate(site["author_js"])
         finally:
             browser.close()
@@ -585,6 +601,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
             tip = "先在「账号登录」里扫码，再点一次通常就好。"
         raise ParseError(f"没有读到{site['label']}主页的作品。" + tip)
 
+    # 简介常以昵称开头，去掉重复的那段只留后面的说明
     name = (author.get("name") or "").strip()
     brief = author.get("text") or ""
     if name and brief.startswith(name):
@@ -609,6 +626,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
             title = title[len(name):].lstrip("：: ").strip()
         it["title"] = re.sub(r"\s+", " ", title).strip() or it.get("note") or "未命名"
         it["cover"] = _abs(it.get("cover") or "")
+        # 小红书要用页面给出的带 token 地址，其余平台按模板拼编号
         if not (site.get("keep_item_url") and it.get("url")):
             it["url"] = site["video_url"].format(id=it["id"])
         it["platform"] = key
@@ -623,6 +641,7 @@ def fetch(url: str, want: int = 24) -> dict[str, Any]:
         "主页解析｜平台=%s｜账号=%s｜作品=%d｜跳过=%d｜总数=%s｜耗时=%.1fs",
         site["label"], name or uid, len(items), skipped, total_hint or "未知", time.time() - started,
     )
+    # 是否还有更多：走接口的看 pcursor，读页面的比已取条数和主页显示的总数
     if api is not None:
         maybe_more = not api["done"] and (len(items) >= want or bool(api["error"]))
     else:

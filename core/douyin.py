@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from .errors import ParseError
 
+# 分享页和播放地址共用这套手机 UA + 站内 Referer
 UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -26,6 +27,7 @@ UA = (
 HEADERS = {"User-Agent": UA, "Referer": "https://www.douyin.com/"}
 
 _ILLEGAL = re.compile(r'[\\/:*?"<>|\r\n\t]')
+# 视频编号是 15–25 位纯数字，路径里的 video/ 和 aweme_id 两种写法都要认
 _ID_RE = re.compile(r"(?:video|aweme_id)[/=]?(\d{15,25})")
 _TIME_RE = re.compile(r"(\d{15,25})")
 # 分享页只给 720p，但把清晰度参数提高后同一个视频能取到更高码率
@@ -63,6 +65,7 @@ def resolve_id(url: str) -> str:
     try:
         with _get(url, timeout=20) as resp:
             final = resp.geturl()
+            # 跳转后的地址和页面前 40 万字节一起搜：短链有时把编号写在页面里
             text = f"{final} {resp.read(400000).decode('utf-8', 'ignore')}"
     except urllib.error.HTTPError as exc:
         raise ParseError(f"抖音链接打不开（{exc.code}），请确认链接是否完整。") from exc
@@ -76,6 +79,7 @@ def resolve_id(url: str) -> str:
     found = re.search(r'"aweme_id"\s*:\s*"?(\d{15,25})', text)
     if found:
         return found.group(1)
+    # 最后一档兜底只抓长数字串，可能抓到别的编号，所以放在所有规则之后
     found = _TIME_RE.search(text)
     if found:
         return found.group(1)
@@ -92,6 +96,7 @@ def fetch_item(url: str) -> dict[str, Any]:
     except Exception as exc:
         raise ParseError(f"抖音分享页打不开：{exc}") from exc
 
+    # 整包数据写在 window._ROUTER_DATA 里，从第一个大括号截到 </script>
     marker = html.find("window._ROUTER_DATA")
     if marker < 0:
         raise ParseError("抖音分享页的数据结构变了，暂时取不到视频信息。")
@@ -101,12 +106,14 @@ def fetch_item(url: str) -> dict[str, Any]:
         raise ParseError("抖音分享页的数据结构变了，暂时取不到视频信息。")
 
     try:
+        # 截出来的片段末尾可能带分号；键路径固定 loaderData → video_(id)/page
         data = json.loads(html[start:end].strip().rstrip(";"))
         page = data["loaderData"]["video_(id)/page"]
         items = page["videoInfoRes"]["item_list"]
     except (ValueError, KeyError) as exc:
         raise ParseError("抖音分享页没有返回视频信息，这个视频可能已删除或设为私密。") from exc
 
+    # item_list 里可能混着 null，先滤掉再判断是不是空
     items = [i for i in (items or []) if i]
     if not items:
         raise ParseError("这个视频可能已删除或设为私密，无法取回。")
@@ -131,6 +138,7 @@ def _available(urls: dict[str, str]) -> dict[str, int]:
     sizes: dict[str, int] = {}
     for ratio, url in urls.items():
         try:
+            # 用 HEAD 只问大小不取内容；问不到大小的档位视为不存在
             req = urllib.request.Request(url, headers=dict(HEADERS), method="HEAD")
             with urllib.request.urlopen(req, timeout=15) as resp:
                 size = int(resp.headers.get("Content-Length") or 0)
@@ -144,6 +152,7 @@ def _available(urls: dict[str, str]) -> dict[str, int]:
 def probe(url: str) -> dict[str, Any]:
     item = fetch_item(url)
 
+    # 有 images 又没有 play_addr 就是图集，本版本只处理视频
     if item.get("images") and not (item.get("video") or {}).get("play_addr"):
         raise ParseError("这是一条图集，当前版本只支持视频，图片保存还在后续版本里。")
 
@@ -156,6 +165,7 @@ def probe(url: str) -> dict[str, Any]:
     fallback = play[0].replace("playwm", "play")
     title = _clean_title(item.get("desc") or "")
     author = (item.get("author") or {}).get("nickname") or ""
+    # 接口给的时长是毫秒，界面按秒显示
     duration = int((video.get("duration") or 0) / 1000)
     height = int(video.get("height") or 0)
     cover = ""
@@ -166,10 +176,12 @@ def probe(url: str) -> dict[str, Any]:
 
     urls = _variants(play[0])
     sizes = _available(urls) or {}
+    # 所有档位都问不到大小时，退回分享页那条无水印地址，标成 720p
     if not sizes:
         urls = {"720p": fallback}
         sizes = {"720p": 0}
 
+    # best 取实际存在的最高档，不用接口声称的分辨率
     best = max(sizes, key=lambda r: int(r.replace("p", "")))
     qualities = [{"id": "best", "label": "无水印原片"}]
     for ratio in sorted(sizes, key=lambda r: int(r.replace("p", "")), reverse=True):
@@ -223,6 +235,7 @@ def download(
     parts.append(meta["title"])
     name = safe_name("_".join(parts)) + ".mp4"
     target = Path(out_dir) / name
+    # 先写 .part，下完整才改名，避免半截文件被当成成品
     tmp = Path(str(target) + ".part")
 
     total = 0
@@ -265,6 +278,7 @@ def download(
 
     if not tmp.exists() or tmp.stat().st_size == 0:
         raise ParseError("下载完成但没有拿到文件内容，请稍后重试。")
+    # 按 Content-Length 校验完整性，短了就报错让用户重下，不留残缺文件
     if total and tmp.stat().st_size < total:
         raise ParseError(f"文件没有下完（{tmp.stat().st_size // 1024}KB / {total // 1024}KB），可以重新下载。")
 

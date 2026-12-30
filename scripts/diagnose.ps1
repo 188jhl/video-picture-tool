@@ -1,6 +1,7 @@
 ﻿# 环境自检：把这台机器的真实情况写成一份报告，方便远程定位问题
 # 由「Windows-3-自检.bat」调用。只读检查 + 试启动一次，不改任何设置。
 
+# 自检要把每一项都查完，单项出错不中断，所以用 Continue
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
@@ -9,9 +10,11 @@ Set-Location -LiteralPath $Root
 $Lines = New-Object System.Collections.ArrayList
 $Problems = New-Object System.Collections.ArrayList
 
+# 每行同时进报告数组和屏幕，最后一次性写成文件
 function Put($t) { [void]$Lines.Add($t); Write-Host $t }
 function Bad($t) { [void]$Problems.Add($t); Put ("  ！{0}" -f $t) }
 function Head($t) { Put ''; Put "== $t ==" }
+# 把可能抛错的检查包起来，出错也记进报告继续往下走
 function Try-Do($label, $block) {
     try { & $block } catch { Put ("  {0}：出错 {1}" -f $label, $_.Exception.Message) }
 }
@@ -59,6 +62,7 @@ if (-not $py) {
     }
     Head '2. 依赖库'
     foreach ($m in @('fastapi', 'uvicorn', 'yt_dlp', 'playwright', 'PIL')) {
+        # 一次拿到能否导入和版本号，失败就说明这个库没装好
         $v = & $py -c "import $m,importlib.metadata as md;print(md.version('$m'))" 2>$null
         if ($LASTEXITCODE -eq 0 -and $v) { Put ("  {0}：{1}" -f $m, $v.Trim()) }
         else { Bad ("{0} 没装好，请重跑「Windows-1-安装环境.bat」" -f $m) }
@@ -100,6 +104,7 @@ if (Test-Path -LiteralPath $cache) {
     $items = @(Get-ChildItem -LiteralPath $cache -Directory | Select-Object -ExpandProperty Name)
     if ($items.Count) { Put ("  浏览器组件缓存：{0}" -f ($items -join ', ')) }
     else { Put '  浏览器组件缓存目录是空的（还没下载过 Chromium）' }
+    # 只认 chromium 开头的目录，其它内核不算数
     $hasChromium = @($items | Where-Object { $_ -like 'chromium*' }).Count -gt 0
 } else {
     Put '  没有浏览器组件缓存（ms-playwright）'
@@ -109,12 +114,14 @@ if (-not $edge -and -not $hasChromium) {
 }
 
 Head '5. 端口与目录'
+# 端口被占用不算问题：工具会自己顺延，这里只是说明现象
 foreach ($p in @(8765, 8766)) {
     $c = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue
     if ($c) { Put ("  端口 {0}：已被占用（进程 {1}），工具会自动顺延到下一个端口" -f $p, $c.OwningProcess) }
     else { Put ("  端口 {0}：空闲" -f $p) }
 }
 Try-Do '目录可写' {
+    # 写一个临时文件再删掉，确认目录真可写：只读目录会让日志和凭证都存不下
     $t = Join-Path $Root '_write_test.tmp'
     Set-Content -LiteralPath $t -Value 'ok' -Encoding ASCII
     Remove-Item -LiteralPath $t -Force
@@ -130,12 +137,15 @@ if ($py) {
     $out = Join-Path $env:TEMP 'vt-diag-out.txt'
     $err = Join-Path $env:TEMP 'vt-diag-err.txt'
     Remove-Item $out, $err -Force -ErrorAction SilentlyContinue
+    # 隐藏窗口起一次服务，标准输出和错误分别重定向，便于原样贴进报告
     $proc = Start-Process -FilePath $py -ArgumentList 'app.py' -WorkingDirectory $Root `
         -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru
+    # 给 14 秒启动时间：首次导入依赖库比较慢
     Start-Sleep -Seconds 14
     $alive = -not $proc.HasExited
     Put ("  进程还活着：{0}" -f $alive)
     $ok = $false
+    # 端口可能顺延，三个都试一遍
     foreach ($p in @(8765, 8766, 8767)) {
         try {
             $r = Invoke-WebRequest -Uri "http://127.0.0.1:$p/" -UseBasicParsing -TimeoutSec 8
@@ -143,8 +153,10 @@ if ($py) {
         } catch {}
     }
     if (-not $ok) { Bad '试启动后页面打不开，原因见上面的输出与日志' }
+    # 必须按 UTF-8 读子进程输出，否则报告里的中文会变成乱码
     if (Test-Path -LiteralPath $out) { Get-Content -LiteralPath $out -Tail 20 -Encoding UTF8 | ForEach-Object { Put ("  [输出] " + $_) } }
     if (Test-Path -LiteralPath $err) { Get-Content -LiteralPath $err -Tail 25 -Encoding UTF8 | ForEach-Object { Put ("  [日志] " + $_) } }
+    # 自检不留后台进程，查完就关掉
     if ($alive) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Put '  已关闭这次试启动' }
 }
 
@@ -166,6 +178,7 @@ if ($Problems.Count -eq 0) {
 }
 
 $report = Join-Path $Root '自检报告.txt'
+# 带 BOM 的 UTF-8：用记事本打开也不乱码
 [IO.File]::WriteAllLines($report, $Lines, (New-Object Text.UTF8Encoding $true))
 Write-Host ''
 Write-Host ("报告已存到：{0}" -f $report)

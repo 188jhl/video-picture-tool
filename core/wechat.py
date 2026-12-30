@@ -48,9 +48,11 @@ _ID_RE = re.compile(r"[?&]id=([A-Za-z0-9_\-]+)")
 
 # 扫一遍内存要十几秒，短时间内重复请求直接用上一次的结果
 _CACHE: dict[str, Any] = {"ts": 0.0, "items": []}
+# 缓存 180 秒；界面点「刷新列表」会带 refresh=True 跳过缓存重扫
 _CACHE_TTL = 180.0
 
 
+# 接口要求带随机请求号，格式是两段 8 位十六进制
 def _rid() -> str:
     return f"{random.randint(0, 0xFFFFFFFF):08x}-{random.randint(0, 0xFFFFFFFF):08x}"
 
@@ -66,6 +68,7 @@ def resolve_short(url: str) -> str:
 
 def fetch_meta(short: str) -> dict[str, Any]:
     """预览接口，不需要登录，只给文字信息和封面。"""
+    # generalToken 留空即可，预览接口不校验登录
     payload = json.dumps({"baseReq": {"generalToken": ""}, "shortUri": short}).encode()
     url = f"{API}?_rid={_rid()}&_pageUrl={urllib.parse.quote(PAGE, safe='')}"
     req = urllib.request.Request(
@@ -108,6 +111,7 @@ def _clean_text(text: str) -> str:
     return lines[0] if lines else "未命名"
 
 
+# 去掉空白和标点再比标题：内存里的标题常带转义或被截断
 def _norm(text: str) -> str:
     return re.sub(r"[\s\W_]+", "", text or "").lower()
 
@@ -117,6 +121,7 @@ def played(refresh: bool = False) -> list[wx_memory.WxVideo]:
     if wx_memory is None:
         raise ParseError(WINDOWS_ONLY)
     now = time.time()
+    # 非强制刷新时先用缓存，避免每次点卡片都重扫一遍内存
     if not refresh and _CACHE["items"] and now - _CACHE["ts"] < _CACHE_TTL:
         return _CACHE["items"]
     try:
@@ -153,10 +158,13 @@ def _match(meta: dict[str, Any], items: list[wx_memory.WxVideo]) -> wx_memory.Wx
         got = _norm(video.title)
         if not got:
             continue
+        # 作者已知时必须一致，避免不同作者的同名视频串台
         if author and _norm(video.author) != author:
             continue
+        # 只比前 24 个字符、至少 8 个：内存里的标题可能被截断
         head = min(len(want), len(got), 24)
         if head >= 8 and want[:head] == got[:head]:
+            # 同标题命中多条时取文件最大的那条
             if best is None or video.file_size > best.file_size:
                 best = video
     return best
@@ -201,6 +209,7 @@ def _stream(url: str, target: Path, on_progress=None) -> int:
             "User-Agent": UA,
             "Referer": "https://channels.weixin.qq.com/",
             "Accept": "*/*",
+            # 明确不接受压缩，按原始字节续传和计算长度
             "Accept-Encoding": "identity",
         }
         mode = "wb"
@@ -233,6 +242,7 @@ def _stream(url: str, target: Path, on_progress=None) -> int:
             else:
                 return done
         except urllib.error.HTTPError as exc:
+            # 地址失效类错误直接抛出，由上层提示去微信里重新播放
             if exc.code in (403, 404, 410):
                 raise
             last_error = exc
@@ -273,6 +283,7 @@ def _pick_format(video: wx_memory.WxVideo, quality: str) -> str:
         limit = int(quality)
     except ValueError:
         return video.file_format
+    # 数字清晰度按「不超过所选高度」筛，再按像素数、码率取最高的一档
     usable = [q for q in video.qualities if q["height"] and q["height"] <= limit]
     if not usable:
         return video.file_format
@@ -308,8 +319,10 @@ def download_video(
             raise ParseError("视频号没有返回文件内容，请在微信里重新播放后再试。")
         if on_progress:
             on_progress(99.5, "正在还原视频…")
+        # 读回整个临时文件，还原开头被处理过的那段后再写回
         data = tmp.read_bytes()
         plain = decrypt_data(data, video.decode_key, ENCRYPTED_SIZE)
+        # MP4 第 5–8 字节固定是 ftyp，用它判断地址和密钥有没有对上
         if plain[4:8] != b"ftyp":
             raise ParseError(
                 "还原后的文件不是可播放的视频，可能是地址和密钥没有对上。"
@@ -318,6 +331,7 @@ def download_video(
         tmp.write_bytes(plain)
         target.unlink(missing_ok=True)
         tmp.replace(target)
+    # 任何失败都清掉 .part，不留半截或没还原的文件
     except ParseError:
         tmp.unlink(missing_ok=True)
         raise

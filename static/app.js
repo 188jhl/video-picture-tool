@@ -1,5 +1,6 @@
 const $ = (sel) => document.querySelector(sel);
 
+// 页面元素一次性取好挂在这里，后面不再重复查询 DOM
 const el = {
   input: $('#url-input'),
   parse: $('#btn-parse'),
@@ -51,9 +52,11 @@ const el = {
   toastWrap: $('#toast-wrap'),
 };
 
+// currentMeta 是最近一次单条解析结果，下载时原样回传给后端
 let currentMeta = null;
 let polling = null;
 
+// 任务状态的中文说法，后端只给英文状态名
 const STATUS_TEXT = {
   queued: '排队中',
   downloading: '下载中',
@@ -132,6 +135,7 @@ async function handleParse() {
     if (data.truncated) {
       notice(`这次粘贴里有 ${data.truncated + items.length} 条链接，一次最多处理 ${items.length} 条，剩下的请下一批再贴。`);
     }
+    // 识别到多条就走批量卡片，单条才显示原来的结果卡
     if (items.length > 1) {
       await handleBatch(items);
       return;
@@ -157,6 +161,7 @@ async function parseSingle(url) {
   const data = await readJson(res);
   if (!res.ok) throw new Error(data.detail || '解析没有成功，请稍后重试。');
 
+  // 以后端回传的干净链接为准，粘贴文本里的多余内容不带进下载
   currentMeta = { ...data, url: data.url || url };
   renderResult(data);
   if (data.need_login) {
@@ -230,6 +235,7 @@ async function handleDownload() {
 
 // ---------- 批量粘贴 ----------
 
+// 批量条目：状态 ok 才可下载，error 的会被自动取消勾选
 let batchItems = [];
 
 function batchSelected() {
@@ -366,6 +372,7 @@ async function resolveBatchItem(it) {
   } catch (err) {
     it.status = 'error';
     it.error = err.message || '解析失败';
+    // 解析失败的条目自动取消勾选，避免误提交
     it.box.checked = false;
   }
   paintBatchRow(it);
@@ -392,6 +399,7 @@ async function handleBatch(items) {
       el.parse.textContent = `解析中 ${finished}/${batchItems.length}`;
     }
   }
+  // 三个 worker 共用一个游标，谁空谁取下一条
   await Promise.all([worker(), worker(), worker()]);
 
   const ok = batchItems.filter((it) => it.status === 'ok').length;
@@ -411,6 +419,7 @@ async function submitBatch(list, btn) {
   if (btn) btn.disabled = true;
   el.batchDownload.disabled = true;
   let ok = 0;
+  // 逐条提交，某条失败不影响其余；真正的并发由后端排队控制
   for (const it of picked) {
     try {
       const res = await fetch('/api/download', {
@@ -444,11 +453,13 @@ async function reqJson(url, opts) {
   return data;
 }
 
+// 主页头像和封面统一走后端代取，浏览器直接加载会被平台拒绝
 const proxied = (u) => `/api/cover?url=${encodeURIComponent(u)}`;
 
 function updatePfBar() {
   const n = pfSelected.size;
   const total = pfData ? pfData.items.length : 0;
+  // total_hint 是主页显示的作品总数，这次读到的条数可能少于它
   const hint = pfData && pfData.total_hint ? ` / 共 ${pfData.total_hint} 个` : '';
   const skip = pfData && pfData.skipped
     ? `，另有 ${pfData.skipped} 条${pfData.skipped_label || '非视频内容'}已跳过` : '';
@@ -543,6 +554,7 @@ async function submitProfile() {
   const author = (pfData.author || {}).name || '';
   el.pfDownload.disabled = true;
   let ok = 0;
+  // 按列表顺序提交，下载记录里的排列和界面一致
   for (const idx of [...pfSelected].sort((a, b) => a - b)) {
     const it = pfData.items[idx];
     try {
@@ -617,6 +629,7 @@ async function toggleFavorite() {
 }
 
 // ---------- 图片去水印 ----------
+// 单张去水印卡片的全部元素句柄
 const im = {
   file: $('#im-file'), pick: $('#im-pick'), empty: $('#im-empty'), work: $('#im-work'),
   stage: $('#im-stage'), canvas: $('#im-canvas'), maskCanvas: $('#im-mask'), frame: $('#im-frame'),
@@ -633,13 +646,16 @@ let imMask = null;          // 0/1 蒙版，和图片同尺寸
 let imOriginal = null;      // 原始像素，用于对比和还原
 let imHistory = [];
 let imTool = 'brush';
+// 重试次数：每加一次换一批纹理种子，取的区域也更大一圈
 let imSeed = 0;
 let imName = '';
 let imDirty = false;
 let imWorker = null;
 let imJob = 0;
+// 按 jobId 记住每次处理的 Promise，Worker 回消息时按号兑现
 const imPending = new Map();
 
+// willReadFrequently：这张画布要反复读像素，提示浏览器别按 GPU 缓存优化
 function imCtx() { return im.canvas.getContext('2d', { willReadFrequently: true }); }
 function imMaskCtx() { return im.maskCanvas.getContext('2d', { willReadFrequently: true }); }
 
@@ -660,11 +676,13 @@ function imPaintOverlay() {
   ctx.putImageData(overlay, 0, 0);
 }
 
+// 只存蒙版不存图像，最多留 12 步；撤销的是涂抹，不是修复结果
 function imPushHistory() {
   imHistory.push(imMask.slice());
   if (imHistory.length > 12) imHistory.shift();
 }
 
+// 一次遍历同时数像素和求外接框，后面按这个框取处理区域
 function wmMaskStats(mask, w, h) {
   let n = 0; let minX = w; let minY = h; let maxX = -1; let maxY = -1;
   for (let y = 0; y < h; y++) {
@@ -711,12 +729,14 @@ function imLoadFile(file) {
   img.onload = () => {
     imW = img.naturalWidth;
     imH = img.naturalHeight;
+    // 超大图不拦，只提醒会慢：像素运算耗时随面积增长
     if (Math.max(imW, imH) > 4200) {
       toast('图片尺寸较大，处理会慢一些', 'err');
     }
     im.canvas.width = imW; im.canvas.height = imH;
     im.maskCanvas.width = imW; im.maskCanvas.height = imH;
     imCtx().drawImage(img, 0, 0);
+    // 留一份原始像素，用于按住对比和一键还原
     imOriginal = imCtx().getImageData(0, 0, imW, imH);
     imMask = new Uint8Array(imW * imH);
     imHistory = [];
@@ -738,6 +758,7 @@ function imLoadFile(file) {
   img.src = url;
 }
 
+// 显示是缩放过的，鼠标坐标要换算回图片真实像素并夹在边界内
 function imPointFromEvent(e) {
   const rect = im.canvas.getBoundingClientRect();
   const x = Math.floor((e.clientX - rect.left) * (imW / rect.width));
@@ -759,6 +780,7 @@ function imStamp(cx, cy, radius, value) {
   }
 }
 
+// 按半径的三分之一插值补点，快速拖动时笔画不断线
 function imLine(a, b, radius, value) {
   const dist = Math.hypot(b.x - a.x, b.y - a.y);
   const steps = Math.max(1, Math.ceil(dist / Math.max(1, radius / 3)));
@@ -792,11 +814,13 @@ function imPointerDown(e) {
   const radius = Math.round(Number(im.size.value) / 2);
   if (imTool === 'rect') {
     imRectStart = p;
+    // 框选期间每次移动都从这份快照重来，避免拖出重影
     imRectSnapshot = imMask.slice();
   } else {
     imStamp(p.x, p.y, radius, imTool === 'erase' ? 0 : 1);
     imPaintOverlay();
   }
+  // 捕获指针：拖到画布外也能继续画，松手再释放
   im.stage.setPointerCapture(e.pointerId);
 }
 
@@ -823,6 +847,7 @@ function imPointerUp(e) {
   imUpdateInfo();
 }
 
+// 模块 Worker 只建一次；建不起来或出错就置空，让调用方退回主线程
 function imGetWorker() {
   if (imWorker) return imWorker;
   try {
@@ -834,6 +859,7 @@ function imGetWorker() {
       imPending.delete(d.jobId);
       if (d.ok) job.resolve(d); else job.reject(new Error(d.error || '处理失败'));
     };
+    // Worker 挂了要把在等的任务全部驳回，否则界面一直停在处理中
     imWorker.onerror = () => {
       imWorker = null;
       imPending.forEach((j) => j.reject(new Error('WORKER_UNAVAILABLE')));
@@ -852,10 +878,12 @@ function imRunWorker(payload, transfer) {
   const jobId = ++imJob;
   return new Promise((resolve, reject) => {
     imPending.set(jobId, { resolve, reject });
+    // 用 transfer 移交缓冲区省掉一次大数组拷贝；移交后原数组不可再用
     worker.postMessage({ ...payload, jobId }, transfer);
   });
 }
 
+// 三条修复路线的中文说法，用于结果说明
 const IM_MODE_TEXT = { translucent: '半透明反解', smart: '纹理修补', smooth: '平滑填充' };
 
 function wmFlatAround(ctx, w, h, stats) {
@@ -907,6 +935,7 @@ async function wmSolveRoi(ctx, w, h, mask, mode, seed) {
       switched = mode === 'smooth' ? '（识别为实心色块，背景平坦，改用平滑填充）' : '（识别为实心色块，改用纹理修补）';
     }
   }
+  // 每重试一次把取的区域再放宽，最多 80 像素
   const retryExpand = seed > 0 ? Math.min(80, seed * 32) : 0;
   const wide = mode === 'smart' || mode === 'auto';
   // 修补要在周围找相似纹理，所以取区域比蒙版大一圈
@@ -918,6 +947,7 @@ async function wmSolveRoi(ctx, w, h, mask, mode, seed) {
   let ry0 = Math.max(0, stats.minY - pad);
   let rx1 = Math.min(w - 1, stats.maxX + pad);
   let ry1 = Math.min(h - 1, stats.maxY + pad);
+  // 蒙版占了区域近一半时再外扩，保证周围有足够的干净纹理可参考
   if (wide && stats.n > (rx1 - rx0 + 1) * (ry1 - ry0 + 1) * 0.45) {
     rx0 = Math.max(0, rx0 - 160); ry0 = Math.max(0, ry0 - 160);
     rx1 = Math.min(w - 1, rx1 + 160); ry1 = Math.min(h - 1, ry1 + 160);
@@ -933,7 +963,9 @@ async function wmSolveRoi(ctx, w, h, mask, mode, seed) {
     for (let x = 0; x < rw; x++) if (mask[srcRow + x]) roiMask[dstRow + x] = 1;
   }
 
+  // 蒙版向外扩 2 像素吃掉水印边缘；seedOffset 决定这次取哪批纹理
   const options = { mode, sensitivity: 0.68, maskExpandPx: 2, seedOffset: seed };
+  // 复制一份再移交，原图像素留着对比和还原
   const rgbaCopy = new Uint8ClampedArray(src.data);
   const maskCopy = roiMask.slice();
   let out;
@@ -950,6 +982,7 @@ async function wmSolveRoi(ctx, w, h, mask, mode, seed) {
     const result = core.processWatermarkRoi(rgba, roiMask, rw, rh, mw, mh, options);
     out = { rgbaBuffer: rgba.buffer, result };
   }
+  // 只把这块区域贴回原画布，其余像素不动
   ctx.putImageData(new ImageData(new Uint8ClampedArray(out.rgbaBuffer), rw, rh), rx0, ry0);
   return { ...out.result, switched, stats };
 }
@@ -1001,6 +1034,7 @@ function wmComponents(mask, w, h) {
       if (y > 0 && mask[q - w] && !seen[q - w]) { seen[q - w] = 1; stack.push(q - w); }
       if (y < h - 1 && mask[q + w] && !seen[q + w]) { seen[q + w] = 1; stack.push(q + w); }
     }
+    // 少于 16 像素的碎点忽略，多半是误涂
     if (n >= 16) boxes.push({ minX, minY, maxX, maxY, n });
   }
   return boxes;
@@ -1014,6 +1048,7 @@ function wmClusters(boxes) {
     for (let i = 0; i < list.length && !merged; i++) {
       for (let j = i + 1; j < list.length && !merged; j++) {
         const a = list[i]; const b = list[j];
+        // 间距阈值随块尺寸放大：同一处水印的零散笔画会被并成一簇
         const gap = Math.max(40, Math.round(Math.max(a.maxX - a.minX, a.maxY - a.minY,
           b.maxX - b.minX, b.maxY - b.minY) * 0.35));
         if (a.minX - gap <= b.maxX && b.minX - gap <= a.maxX
@@ -1041,6 +1076,7 @@ async function wmSolveMask(ctx, w, h, mask, mode, seed) {
   const modes = [];
   let switched = '';
   for (const c of clusters) {
+    // 每簇单独造一份蒙版，逐簇处理，互不干扰
     const part = new Uint8Array(w * h);
     for (let y = c.minY; y <= c.maxY; y++) {
       const row = y * w;
@@ -1062,6 +1098,7 @@ async function imProcess() {
   im.run.textContent = '处理中…';
   try {
     const r = await wmSolveMask(imCtx(), imW, imH, imMask, im.mode.value, imSeed);
+    // 处理完清空蒙版，接着涂下一处，已修复的像素不会被重复处理
     imMask.fill(0);
     imHistory = [];
     imPaintOverlay();
@@ -1109,6 +1146,7 @@ async function imTiled() {
 function imShowOriginal(on) {
   if (!imOriginal) return;
   if (on) {
+    // 按住对比时先备份当前结果，松开再贴回来
     im._backup = imCtx().getImageData(0, 0, imW, imH);
     imCtx().putImageData(imOriginal, 0, 0);
   } else if (im._backup) {
@@ -1122,6 +1160,7 @@ async function imSave() {
   im.save.disabled = true;
   im.save.textContent = '保存中…';
   try {
+    // 用 PNG 无损导出再交后端落盘：浏览器不能直接写磁盘
     const dataUrl = im.canvas.toDataURL('image/png');
     const base = imName.replace(/\.[^.]+$/, '') || '图片';
     const res = await fetch('/api/image/save', {
@@ -1150,6 +1189,7 @@ const bi = {
   run: $('#bi-run'), stop: $('#bi-stop'), open: $('#bi-open'),
 };
 
+// 批量条目状态：idle/run/ok/err/skip，单张失败只标记，不中断整批
 let biItems = [];
 let biTemplate = null;      // {w, h, mask, regions}
 let biRunning = false;
@@ -1228,6 +1268,7 @@ function biRender() {
     const row = document.createElement('div');
     row.className = 'bi-item';
     const ratio = biLayout(it.width, it.height);
+    // 长宽比和样图不同的图会标黄提示：套同一位置可能偏
     const mismatch = bi.mode.value === 'template' && biTemplate
       && ratio !== biLayout(biTemplate.w, biTemplate.h);
 
@@ -1316,6 +1357,7 @@ async function biScan(folder) {
   if (!res.ok) { toast(data.detail || '读文件夹失败', 'err'); return; }
   if (!data.items.length) { toast('这个文件夹里没有图片（支持 jpg / png / webp / bmp）', 'err'); return; }
   biFolder = data.folder;
+  // 默认全选、状态 idle；result 存处理后的图，缩略图直接换成成品
   biItems = data.items.map((it) => ({ ...it, checked: true, state: 'idle', note: '', result: '' }));
   biOutDir = '';
   bi.open.disabled = true;
@@ -1371,10 +1413,13 @@ async function biRun() {
   bi.run.disabled = true;
   bi.stop.disabled = false;
   bi.run.textContent = '处理中…';
+  // 每批一个时间戳子文件夹，成品不和原图混在一起
   const sub = biStamp();
   const pol = bi.pol.value === 'dark' ? 'dark' : 'light';
+  // 批量沿用单张卡片选的模式，两处保持一致
   const mode = im.mode.value;
   let ok = 0; let bad = 0; let skipped = 0;
+  // 复用同一张离屏画布，逐张改尺寸，避免反复创建
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
@@ -1409,6 +1454,7 @@ async function biRun() {
       });
       const saved = await readJson(res);
       if (!res.ok) throw new Error(saved.detail || '保存失败');
+      // 从返回路径里取出目录，供「打开文件夹」用
       biOutDir = saved.path.replace(/[\\/][^\\/]+$/, '');
       it.result = dataUrl;
       if (it.thumbEl) it.thumbEl.src = dataUrl;
@@ -1636,6 +1682,7 @@ function renderTasks(tasks) {
     const bar = document.createElement('div');
     bar.className = 'task-bar';
     const inner = document.createElement('i');
+    // 进度封顶 100%，防止瞬时值越界把进度条撑破
     inner.style.width = `${Math.min(t.progress || 0, 100)}%`;
     bar.appendChild(inner);
 
@@ -1682,6 +1729,7 @@ async function loadTasks() {
     const data = await readJson(res);
     renderTasks(data.tasks || []);
 
+    // 没有排队或下载中的任务就停轮询，空闲时不空转
     const active = (data.tasks || []).some(
       (t) => t.status === 'downloading' || t.status === 'queued'
     );
@@ -1691,6 +1739,7 @@ async function loadTasks() {
   }
 }
 
+// 每秒拉一次任务列表；已在轮询就不重复开定时器
 function startPolling() {
   if (polling) return;
   loadTasks();
@@ -1833,6 +1882,7 @@ async function loadAccounts() {
     const list = data.accounts || [];
     renderAccounts(list);
 
+    // 只有正在等扫码时才轮询账号状态，扫完自动停
     if (list.some((a) => a.state === 'waiting')) {
       startAccountPolling();
     } else {
@@ -1872,6 +1922,7 @@ async function confirmAccount(key) {
   try {
     await fetch(`/api/accounts/${key}/confirm`, { method: 'POST' });
     toast('正在保存登录凭证', 'ok');
+    // 后端要等几秒才把凭证落盘，延迟再查一次状态
     setTimeout(loadAccounts, 1500);
   } catch (err) {
     toast('保存失败', 'err');
@@ -1901,6 +1952,7 @@ async function logoutAccount(key) {
 // ---------- 设置 ----------
 
 async function loadConfig() {
+  // 浏览器可选项由后端按本机实际装了哪些给出
   const cfg = await (await fetch('/api/config')).json();
 
   el.setDir.value = cfg.download_dir || '';
@@ -2008,6 +2060,7 @@ el.profileUrl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') loadProfile(24);
 });
 el.pfMore.addEventListener('click', () => {
+  // 每次多要 24 条、最多 200：重新读一遍主页，不是接着上次的位置滚
   const have = pfData ? pfData.items.length : 24;
   loadProfile(Math.min(have + 24, 200));
 });
@@ -2061,6 +2114,7 @@ im.clear.addEventListener('click', () => {
 });
 im.run.addEventListener('click', imProcess);
 im.tiled.addEventListener('click', imTiled);
+// 换个种子重算，需要先重新涂蒙版（上一次处理完已清空）
 im.retry.addEventListener('click', () => { imSeed += 1; toast('换一批纹理再算一次，先涂要处理的区域', 'ok'); imUpdateInfo(`第 ${imSeed + 1} 次尝试`); });
 im.reset.addEventListener('click', () => {
   if (!imOriginal) return;
@@ -2089,6 +2143,7 @@ bi.all.addEventListener('click', () => { biItems.forEach((it) => { it.checked = 
 bi.none.addEventListener('click', () => { biItems.forEach((it) => { it.checked = false; }); biRender(); });
 bi.same.addEventListener('click', () => {
   if (!biTemplate) { toast('先取一张样图，才知道按哪个版式筛', 'err'); return; }
+  // 按长宽比筛同版式：比例一致的图，水印相对位置才大概率相同
   const want = biLayout(biTemplate.w, biTemplate.h);
   let n = 0;
   biItems.forEach((it) => {
@@ -2141,6 +2196,7 @@ el.clearHistory.addEventListener('click', async () => {
   }
 });
 
+// 交给别人前的一键清理：先二次确认，成功后把账号、记录、收藏一并刷新
 document.getElementById('reset-all').addEventListener('click', async () => {
   const ok = window.confirm(
     '恢复默认状态：把工具变回刚拿到手的样子。\n\n' +
@@ -2168,6 +2224,7 @@ document.getElementById('reset-all').addEventListener('click', async () => {
   }
 });
 
+// 首屏依次拉设置、记录、账号、视频号列表和收藏，各自失败不影响其它卡片
 loadConfig();
 loadTasks();
 loadAccounts();

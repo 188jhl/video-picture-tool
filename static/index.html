@@ -16,6 +16,7 @@
   </header>
 
   <main class="wrap">
+    <!-- 解析卡片：单条结果区和批量列表二选一显示，由 app.js 切 hidden -->
     <section class="card" id="parse-card">
       <div class="card-head">
         <h2>短视频原画解析</h2>
@@ -33,6 +34,7 @@
         <button class="btn primary" id="btn-parse" type="button">开始解析</button>
       </div>
 
+      <!-- 单条结果：清晰度选项由解析返回的 qualities 动态填充 -->
       <div id="result" class="result" hidden>
         <div class="result-main">
           <img id="result-cover" class="cover" alt="" hidden>
@@ -50,6 +52,7 @@
         </div>
       </div>
 
+      <!-- 粘多条时改用批量列表，行内容由脚本生成，解析失败的会自动取消勾选 -->
       <div id="batch" class="batch" hidden>
         <div class="batch-head">
           <p class="batch-summary" id="batch-summary"></p>
@@ -64,6 +67,7 @@
       <p class="notice" id="notice" hidden></p>
     </section>
 
+    <!-- 主页解析：账号信息 + 作品清单；收藏的博主以标签形式排在输入框下方 -->
     <section class="card" id="profile-card">
       <div class="card-head">
         <h2>主页解析</h2>
@@ -111,6 +115,7 @@
       </div>
     </section>
 
+    <!-- 视频号：列表来自本机微信，条目没有分享链接，按内部编号下载 -->
     <section class="card" id="wechat-card">
       <div class="card-head with-action">
         <div>
@@ -126,6 +131,7 @@
       <p class="empty" id="wx-empty">还没有读取。在电脑版微信里播放视频后，点右上角「刷新列表」。</p>
     </section>
 
+    <!-- 单张去水印：计算全在浏览器里做，图片不上传，只把成品传回落盘 -->
     <section class="card" id="image-card">
       <div class="card-head with-action">
         <div>
@@ -140,6 +146,7 @@
 
       <p class="empty" id="im-empty">还没有选图片。点右上角「选择图片」，也可以直接把图片拖到这里。</p>
 
+      <!-- 选图后才显示的工作区 -->
       <div id="im-work" hidden>
         <div class="im-bar">
           <div class="im-tools">
@@ -167,6 +174,7 @@
           </div>
         </div>
 
+        <!-- 两张同尺寸 canvas 叠放：下层画图片，上层画半透明红色蒙版；指针事件挂在 im-stage 上 -->
         <div class="im-stage" id="im-stage">
           <div class="im-frame" id="im-frame">
             <canvas id="im-canvas"></canvas>
@@ -187,6 +195,7 @@
       </div>
     </section>
 
+    <!-- 批量去水印：文件夹由后端列出，缩略图按编号取本机原图，不接受任意路径 -->
     <section class="card" id="batch-image-card">
       <div class="card-head with-action">
         <div>
@@ -236,6 +245,7 @@
       </div>
     </section>
 
+    <!-- 账号登录：状态由 /api/accounts 轮询刷新；「恢复默认状态」清空本机全部痕迹 -->
     <section class="card" id="accounts-card">
       <div class="card-head with-action">
         <div>
@@ -247,6 +257,7 @@
       <ul class="account-list" id="account-list"></ul>
     </section>
 
+    <!-- 下载记录：有任务在跑时每秒轮询，全部结束就停 -->
     <section class="card" id="history-card">
       <div class="card-head with-action">
         <h2>下载记录</h2>
@@ -259,6 +270,7 @@
       <p class="empty" id="task-empty">还没有下载记录。</p>
     </section>
 
+    <!-- 设置默认折叠；改完必须点「保存设置」才生效 -->
     <section class="card" id="settings-card">
       <details>
         <summary>设置</summary>
@@ -266,6 +278,7 @@
           <div class="field">
             <label for="set-dir">下载目录</label>
             <div class="dir-row">
+              <!-- 只读：路径必须由系统对话框选出，避免手填出错 -->
               <input id="set-dir" type="text" readonly placeholder="点击右侧按钮选择文件夹">
               <button class="btn ghost" id="btn-pick-dir" type="button">选择文件夹</button>
             </div>
@@ -297,8 +310,10 @@
     </section>
   </main>
 
+  <!-- 轻提示容器，脚本往里追加临时节点，几秒后自动移除 -->
   <div id="toast-wrap" class="toast-wrap"></div>
 
+  <!-- 脚本放在末尾：执行时上面的元素已全部就绪，不需要 defer -->
   <script src="/static/app.js"></script>
 </body>
 </html>
